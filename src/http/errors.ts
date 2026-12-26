@@ -1,8 +1,18 @@
 import type { ErrorRequestHandler, RequestHandler, Response } from "express";
+import { DatabaseUnavailableError } from "../logic/errors.js";
 
 /** Every error the API sends has this shape: a code for programs and a message for people. */
 export function sendError(res: Response, status: number, code: string, message: string): void {
   res.status(status).json({ error: { code, message } });
+}
+
+export function sendDatabaseUnavailable(res: Response): void {
+  sendError(
+    res,
+    503,
+    "database_unavailable",
+    "The database can't be reached. Please try again shortly.",
+  );
 }
 
 export const notFoundHandler: RequestHandler = (req, res) => {
@@ -26,6 +36,12 @@ export const errorHandler: ErrorRequestHandler = (error, _req, res, next) => {
   }
   if (error?.status >= 400 && error?.status < 500) {
     sendError(res, error.status, "bad_request", "The request could not be read.");
+    return;
+  }
+
+  if (error instanceof DatabaseUnavailableError) {
+    console.error("The database can't be reached:", error.message);
+    sendDatabaseUnavailable(res);
     return;
   }
 
