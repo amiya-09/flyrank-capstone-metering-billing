@@ -2,7 +2,7 @@
 
 A backend service for a company that sells software by subscription. For each customer it answers three questions: how much have they used, what does it cost, and have they reached their limit?
 
-**Where it stands:** I am building this in small pieces. The project skeleton works: the app, PostgreSQL, a health check and the tests. Metering, limits, pricing and Stripe come next. The full plan is in [docs/DESIGN.md](docs/DESIGN.md).
+**Where it stands:** I am building this in small pieces. The app, the database tables, the demo customers and the API keys work. Metering, limits, pricing and Stripe come next. The full plan is in [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Run it
 
@@ -20,6 +20,22 @@ curl http://localhost:3000/health
 
 It answers `{"status":"ok"}`.
 
+The app creates its own tables when it starts. To add the demo data, run this in the second terminal:
+
+```
+docker compose run --rm --build seed
+```
+
+It adds two customers on the Free plan and prints an API key for each. Copy the keys, because they are shown only once. If you lose them, run the command again: you get new keys, and the old ones stop working.
+
+Every address except `/health` needs a key:
+
+```
+curl http://localhost:3000/usage -H "Authorization: Bearer <api key>"
+```
+
+`/usage` doesn't exist yet, so for now a good key gets a `404` and a bad one gets a `401`.
+
 If port 3000 is already taken, copy `.env.example` to `.env` and change `PORT`. Everything else has a default.
 
 To stop, press Ctrl+C. To also delete the database, run `docker compose down -v`.
@@ -35,7 +51,7 @@ The tests use a real PostgreSQL, in a database of their own.
 ## How it is built
 
 ```
-HTTP       src/http     routes, input checks, status codes
+HTTP       src/http     routes, API key check, input checks, status codes
   |
 Logic      src/logic    the rules. Knows nothing about Express or SQL
   |
@@ -44,7 +60,10 @@ Data       src/data     PostgreSQL
 
 `src/app.ts` connects the three layers, and `src/server.ts` starts the app.
 
+The tables are in `migrations`, as numbered SQL files. At startup the app runs the files that the database hasn't seen yet. To change a table later, I add a new file and never edit an old one.
+
 ## Known limits
 
 - There is no billing logic yet, so the only endpoint is `GET /health`.
+- There is no way to sign up. The only customers are the two from the demo data.
 - PostgreSQL has no port on your computer, so it can't clash with another database there. To look inside, run `docker compose exec db psql -U billing billing`.
