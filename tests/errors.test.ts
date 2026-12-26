@@ -1,19 +1,28 @@
-import express from "express";
+import express, { type Express } from "express";
 import request from "supertest";
-import { afterAll, describe, expect, it, vi } from "vitest";
-import { createPool } from "../src/data/pool.js";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { errorHandler } from "../src/http/errors.js";
 import { buildApp } from "../src/app.js";
-import { testDatabaseUrl } from "./test-database.js";
+import { addCustomer } from "./customers.js";
+import { createTestDatabase, type TestDatabase } from "./test-database.js";
 
-const pool = createPool(testDatabaseUrl());
-const app = buildApp(pool);
+let database: TestDatabase;
+let app: Express;
+let authorization: string;
 
-afterAll(() => pool.end());
+beforeAll(async () => {
+  database = await createTestDatabase();
+  app = buildApp(database.pool);
+  authorization = `Bearer ${(await addCustomer(database.pool)).apiKey}`;
+});
+
+afterAll(() => database.drop());
 
 describe("errors", () => {
   it("answers 404 in the shared error format for an unknown address", async () => {
-    const response = await request(app).get("/nothing-here");
+    const response = await request(app)
+      .get("/nothing-here")
+      .set("Authorization", authorization);
 
     expect(response.status).toBe(404);
     expect(response.body).toEqual({
@@ -24,6 +33,7 @@ describe("errors", () => {
   it("answers 400 when the body is not valid JSON", async () => {
     const response = await request(app)
       .post("/anything")
+      .set("Authorization", authorization)
       .set("Content-Type", "application/json")
       .send('{"inputTokens": ');
 
@@ -36,6 +46,7 @@ describe("errors", () => {
   it("answers 413 when the body is too large", async () => {
     const response = await request(app)
       .post("/anything")
+      .set("Authorization", authorization)
       .send({ text: "x".repeat(200_000) });
 
     expect(response.status).toBe(413);
@@ -45,6 +56,7 @@ describe("errors", () => {
   it("keeps the status of any other request Express can't read", async () => {
     const response = await request(app)
       .post("/anything")
+      .set("Authorization", authorization)
       .set("Content-Type", "application/json; charset=unknown")
       .send("{}");
 

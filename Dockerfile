@@ -4,6 +4,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY tsconfig.json tsconfig.build.json vitest.config.ts ./
+COPY migrations ./migrations
 COPY src ./src
 COPY tests ./tests
 
@@ -17,5 +18,6 @@ WORKDIR /app
 COPY package.json ./
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
+COPY migrations ./migrations
 USER node
 CMD ["node", "dist/server.js"]

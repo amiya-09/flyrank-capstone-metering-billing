@@ -35,7 +35,7 @@ IDs, `created_at` and similar columns are left out. All times are UTC. Money is 
 | `tenants` | Name, `stripe_customer_id` | One tenant per Stripe customer |
 | `api_keys` | `tenant_id`, `key_hash`, `revoked_at` | Hash is unique. The real key is never stored |
 | `plans` | `free` or `pro`, call limit, token limit, monthly price | Limits are above zero |
-| `subscriptions` | `tenant_id`, `plan_id`, `status`, `stripe_subscription_id`, period start and end from Stripe | One row per tenant. Free tenants have one too |
+| `subscriptions` | `tenant_id`, `plan_id`, `status`, `stripe_subscription_id`, period start and end from Stripe | One row per tenant. Free tenants have one too. Pro is only possible with a Stripe subscription |
 | `usage_periods` | `tenant_id`, `plan_id`, `starts_at`, `ends_at`, `closed_at` | Only one open period per tenant. The same period can't be created twice |
 | `usage_events` | `tenant_id`, `period_id`, `idempotency_key`, `request_hash`, four token counts, `response` | `(tenant_id, idempotency_key)` is unique. Counts can't be negative. The period must belong to the same tenant |
 | `stripe_events` | Stripe's event ID, type, subscription ID, `status`, `attempts`, `next_attempt_at`, `last_error` | Event ID is unique |
@@ -60,7 +60,7 @@ A period is the stretch of time that one allowance covers. Each event belongs to
 
 ## API
 
-Every call except the webhook and `/health` needs `Authorization: Bearer <api key>`. The tenant comes only from that key. A `tenantId` in the body is ignored.
+Every call except the webhook and `/health` needs `Authorization: Bearer <api key>`. The tenant comes only from that key. A `tenantId` in the body is ignored. The check comes before everything else, so an address that doesn't exist also answers `401` when no key is sent.
 
 ### `POST /generate`
 

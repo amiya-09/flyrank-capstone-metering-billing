@@ -11,3 +11,9 @@ I built this project with an AI assistant. This is where it helped, where it was
 
 - **Where AI helped:** it wrote the Docker setup, the first endpoint and the tests.
 - **Where it was wrong:** one test pretends to be a database that never replies. In the first version the fake database never noticed that the app had hung up, so the test could not finish. The app was right and the test was wrong. The fix was to make the fake database read, and ignore, what it is sent.
+
+## Piece 3: tables, demo data and API keys
+
+- **Where AI helped:** it wrote the tables, the API key check, the demo data and the tests. It also broke eight parts on purpose, such as the rule for one open period, to check that a test fails each time.
+- **What the old code got wrong:** when the database was down, only `/health` answered `503`. Any other address would have answered `500`, although my design says `503`. The key check asks the database on every request, so this piece fixes it.
+- **What changed for older tests:** every address now needs a key, so the tests for `400`, `404`, `413` and `415` had to start sending one.

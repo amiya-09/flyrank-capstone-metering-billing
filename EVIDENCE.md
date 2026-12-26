@@ -47,10 +47,10 @@ $ curl -s -w ' [%{http_code}]\n' localhost:3000/health
 {"status":"ok"} [200]
 ```
 
-### Bad input gets a clean 400 (piece 2)
+### Bad input gets a clean 400 (piece 2, run again in piece 3 with an API key)
 
 ```
-$ curl -s -w ' [%{http_code}]\n' -X POST localhost:3000/generate -H 'Content-Type: application/json' -d '{"broken": '
+$ curl -s -w ' [%{http_code}]\n' -X POST localhost:3000/generate -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' -d '{"broken": '
 {"error":{"code":"invalid_json","message":"The request body is not valid JSON."}} [400]
 ```
 
@@ -65,3 +65,54 @@ $ docker compose run --rm --build test
  Test Files  3 passed (3)
       Tests  18 passed (18)
 ```
+
+### Only a working API key gets in (piece 3)
+
+`/usage` doesn't exist yet, so `404` means that the key was accepted.
+
+```
+$ docker compose run --rm --build seed
+The demo customers are ready. Copy their API keys now, because they are shown only once.
+
+  Northwind Books     mk_...
+  Blue Kettle Studio  mk_...
+
+Any older keys of these customers have stopped working.
+
+$ curl -s -w ' [%{http_code}]\n' localhost:3000/usage
+{"error":{"code":"invalid_api_key","message":"The API key is missing, wrong or cancelled. Send it in this header: Authorization: Bearer <api key>"}} [401]
+
+$ curl -s -w ' [%{http_code}]\n' localhost:3000/usage -H "Authorization: Bearer $KEY"
+{"error":{"code":"not_found","message":"There is nothing at GET /usage."}} [404]
+```
+
+### Running the demo data twice is safe (piece 3)
+
+After a second run there are still two customers. The old keys are cancelled, and only hashes are stored:
+
+```
+        name        | plan_id |    key_hash     | cancelled
+--------------------+---------+-----------------+-----------
+ Blue Kettle Studio | free    | 281bd5127528... | t
+ Blue Kettle Studio | free    | fe01425877d2... | f
+ Northwind Books    | free    | 61b0a6000f45... | t
+ Northwind Books    | free    | f8a596c15005... | f
+```
+
+### The database refuses bad data by itself (piece 3)
+
+```
+$ docker compose run --rm --build test
+ ✓ tests/schema.test.ts (16 tests)
+ ✓ tests/api-keys.test.ts (10 tests)
+ ✓ tests/demo-data.test.ts (6 tests)
+ ✓ tests/migrate.test.ts (4 tests)
+ ✓ tests/config.test.ts (9 tests)
+ ✓ tests/errors.test.ts (5 tests)
+ ✓ tests/health.test.ts (4 tests)
+
+ Test Files  7 passed (7)
+      Tests  54 passed (54)
+```
+
+`tests/schema.test.ts` tries to save the bad rows directly, without going through my code: the same idempotency key twice, negative tokens, an event in another customer's period, two open periods, and Pro without a Stripe subscription.
