@@ -34,6 +34,19 @@ services:
       timeout: 6s
       retries: 6
 
+  # Adds the demo customers. Starts only when asked for: docker compose run --rm --build seed
+  seed:
+    profiles: ["seed"]
+    build:
+      context: .
+      target: app
+    command: ["node", "dist/seed.js"]
+    environment:
+      DATABASE_URL: postgres://billing:${POSTGRES_PASSWORD:-local-only-password}@db:5432/billing
+    depends_on:
+      db:
+        condition: service_healthy
+
   # Starts only when asked for: docker compose run --rm test
   test:
     profiles: ["test"]

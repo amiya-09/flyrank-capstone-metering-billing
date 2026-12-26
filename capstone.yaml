@@ -1,6 +1,6 @@
 name: flyrank-capstone-metering-billing
 run: docker compose up --build
-# seed: comes with the demo data
+seed: docker compose run --rm --build seed
 test: docker compose run --rm --build test
 base_url: http://localhost:3000
 endpoints:
