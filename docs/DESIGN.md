@@ -60,7 +60,7 @@ A period is the stretch of time that one allowance covers. Each event belongs to
 
 ## API
 
-Every call except the webhook needs `Authorization: Bearer <api key>`. The tenant comes only from that key. A `tenantId` in the body is ignored.
+Every call except the webhook and `/health` needs `Authorization: Bearer <api key>`. The tenant comes only from that key. A `tenantId` in the body is ignored.
 
 ### `POST /generate`
 
@@ -84,6 +84,10 @@ Creates a Stripe Checkout page for Pro and returns its URL. It changes nothing i
 
 Checks Stripe's signature, saves the event and answers `200`. The worker does the rest.
 
+### `GET /health`
+
+Answers `200` when the database can be reached and `503` when it can't. It needs no key, because Docker calls it to check that the app is up, and it says nothing about any customer.
+
 ### Errors
 
 Every error has the same shape, with a code for programs and a message for people:
@@ -97,8 +101,10 @@ Every error has the same shape, with a code for programs and a message for peopl
 | `400` | Bad input, a missing idempotency key, or a webhook with a bad signature |
 | `401` | The API key is missing, wrong or cancelled |
 | `402` | A Pro customer's payment has failed |
+| `404`, `413`, `415` | The address doesn't exist, the body is too large, or its format can't be read |
 | `409` | The same idempotency key with a different request, or a second Pro subscription |
 | `429` | This request would go over the call or token limit. Sent with `Retry-After` when I know the reset date |
+| `500` | A bug on my side. The details go to the log and not to the caller |
 | `503` | The database or Stripe can't be reached. It is safe to send the request again with the same key |
 
 ## Idempotency plan
