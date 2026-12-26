@@ -1,9 +1,14 @@
 import { buildApp } from "./app.js";
 import { loadConfig } from "./config.js";
+import { migrate } from "./data/migrate.js";
 import { createPool } from "./data/pool.js";
 
 const config = loadConfig(process.env);
 const pool = createPool(config.databaseUrl);
+
+for (const name of await migrate(pool)) {
+  console.log(`Ran migration ${name}`);
+}
 
 const server = buildApp(pool).listen(config.port, (error) => {
   if (error) {
