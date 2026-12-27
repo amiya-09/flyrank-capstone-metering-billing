@@ -5,3 +5,4 @@ test: docker compose run --rm --build test
 base_url: http://localhost:3000
 endpoints:
   - GET /health
+  - POST /generate

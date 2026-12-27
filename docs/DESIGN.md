@@ -64,11 +64,13 @@ Every call except the webhook and `/health` needs `Authorization: Bearer <api ke
 
 ### `POST /generate`
 
-Needs an `Idempotency-Key` header. The token counts are sent in, because the AI is simulated:
+Needs an `Idempotency-Key` header of 1 to 255 characters. The token counts are sent in, because the AI is simulated:
 
 ```json
 { "inputTokens": 1000, "cachedInputTokens": 2000, "outputTokens": 500, "reasoningTokens": 300 }
 ```
+
+All four are required, even when one is 0. If a missing count were taken as 0, a misspelled name would lower the bill without anyone noticing.
 
 The four counts don't overlap, so this request uses 3,800 tokens of the allowance. The answer is `200` with the event ID, the usage recorded and the cost of this request.
 
@@ -123,6 +125,8 @@ All of this happens in one database transaction:
 
 The key is checked before the limit, so a retry of call 1,000 gets its original answer and not a `429`.
 
+Keys never expire. The key is saved on the event, which I keep anyway, so even a very late retry can't count twice. A retry after the month has ended still counts only in the old month.
+
 A refused request saves nothing and doesn't use up its key. The customer can send it again after upgrading. If the server crashes halfway, the transaction is undone and the retry starts clean.
 
 The lock keeps the limit exact. The unique rule on the key is a second guard: even if my code had a bug, the database would refuse the duplicate.
@@ -173,4 +177,5 @@ I also leave out user logins, a dashboard and a page to update a failed card.
 - The caller sends the token counts. That is fine for a simulation, but a real service would measure them itself.
 - The first Free period after Pro ends can be short, and it still gets the full 1,000 calls.
 - Stripe can move a subscription to its new dates about an hour before it tries to collect the renewal payment. The new allowance is open in that gap. If the payment then fails, the next request gets `402`.
+- Requests from one tenant wait for each other, and each one that waits holds one of the app's ten database connections. A very large burst from one tenant can therefore slow down the others.
 - The worker handles one event at a time. That is enough here, but a large service would need more.

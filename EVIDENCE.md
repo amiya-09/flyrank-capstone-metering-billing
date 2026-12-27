@@ -4,8 +4,64 @@ One proof for each box in the brief's Definition of Done. I tick a box only when
 
 ## Metering
 
-- [ ] A billable action creates exactly one usage event, even when it is retried.
-- [ ] A test proves double-counting cannot happen.
+- [x] A billable action creates exactly one usage event, even when it is retried.
+- [x] A test proves double-counting cannot happen.
+
+### A retry counts once (piece 4)
+
+I sent the same request twice with the key `order-1`. The second answer has the same event ID, and the header says that it is a repeat:
+
+```
+$ curl -i -X POST localhost:3000/generate -H "Authorization: Bearer $KEY" -H 'Idempotency-Key: order-1' -H 'Content-Type: application/json' -d "$BODY"
+HTTP/1.1 200 OK
+{"usage":{"apiCalls":1,"inputTokens":1000,"totalTokens":3800,"outputTokens":500,"reasoningTokens":300,"cachedInputTokens":2000},"eventId":"d8d10c1d-b0cd-4c6e-acfe-0a859c538421"}
+
+$ (the same command again)
+HTTP/1.1 200 OK
+Idempotent-Replayed: true
+{"usage":{"apiCalls":1,"inputTokens":1000,"totalTokens":3800,"outputTokens":500,"reasoningTokens":300,"cachedInputTokens":2000},"eventId":"d8d10c1d-b0cd-4c6e-acfe-0a859c538421"}
+
+$ (the same key with another number in the body)
+HTTP/1.1 409 Conflict
+{"error":{"code":"idempotency_key_reused","message":"This idempotency key was already used for a different request. Use a new key for each new request."}}
+```
+
+Then I sent 50 copies at the same moment with the key `order-3`. All 50 got a `200` with the same event ID, and 49 of them were marked as repeats. The database has one event per key, and the other customer's `order-1` is separate:
+
+```
+        name        | idempotency_key | events
+--------------------+-----------------+--------
+ Blue Kettle Studio | order-1         |      1
+ Northwind Books    | order-1         |      1
+ Northwind Books    | order-3         |      1
+```
+
+### The tests that prove it (piece 4)
+
+```
+$ docker compose run --rm --build test
+ ✓ tests/schema.test.ts (16 tests)
+ ✓ tests/api-keys.test.ts (10 tests)
+ ✓ tests/usage.test.ts (13 tests)
+ ✓ tests/generate.test.ts (31 tests)
+ ✓ tests/demo-data.test.ts (6 tests)
+ ✓ tests/migrate.test.ts (4 tests)
+ ✓ tests/config.test.ts (9 tests)
+ ✓ tests/errors.test.ts (5 tests)
+ ✓ tests/health.test.ts (4 tests)
+
+ Test Files  9 passed (9)
+      Tests  98 passed (98)
+```
+
+The ones that matter most here:
+
+- **50 copies at once** (`tests/generate.test.ts`): one event is saved, and every caller gets the same answer.
+- **The connection breaks before the event is saved:** nothing is counted, and the retry is recorded.
+- **The event is saved, but the confirmation gets lost:** the caller gets a `503`, and the retry finds the saved event.
+- **A January request retried in February** (`tests/usage.test.ts`): it still counts only in January.
+
+These tests do catch the mistake. When I took out both the lock and the unique rule in the database, the 50 copies saved 3 events and the test failed.
 
 ## Quotas
 
