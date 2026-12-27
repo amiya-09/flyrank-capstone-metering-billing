@@ -1,5 +1,17 @@
 import type { ErrorRequestHandler, RequestHandler, Response } from "express";
-import { DatabaseUnavailableError } from "../logic/errors.js";
+import { DatabaseUnavailableError, IdempotencyKeyReusedError } from "../logic/errors.js";
+
+/** Something in the request is missing or wrong. The caller sees the message, and gets a 400. */
+export class BadRequestError extends Error {
+  override name = "BadRequestError";
+
+  constructor(
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
 
 /** Every error the API sends has this shape: a code for programs and a message for people. */
 export function sendError(res: Response, status: number, code: string, message: string): void {
@@ -39,6 +51,19 @@ export const errorHandler: ErrorRequestHandler = (error, _req, res, next) => {
     return;
   }
 
+  if (error instanceof BadRequestError) {
+    sendError(res, 400, error.code, error.message);
+    return;
+  }
+  if (error instanceof IdempotencyKeyReusedError) {
+    sendError(
+      res,
+      409,
+      "idempotency_key_reused",
+      "This idempotency key was already used for a different request. Use a new key for each new request.",
+    );
+    return;
+  }
   if (error instanceof DatabaseUnavailableError) {
     console.error("The database can't be reached:", error.message);
     sendDatabaseUnavailable(res);

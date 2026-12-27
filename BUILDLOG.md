@@ -17,3 +17,9 @@ I built this project with an AI assistant. This is where it helped, where it was
 - **Where AI helped:** it wrote the tables, the API key check, the demo data and the tests. It also broke eight parts on purpose, such as the rule for one open period, to check that a test fails each time.
 - **What the old code got wrong:** when the database was down, only `/health` answered `503`. Any other address would have answered `500`, although my design says `503`. The key check asks the database on every request, so this piece fixes it.
 - **What changed for older tests:** every address now needs a key, so the tests for `400`, `404`, `413` and `415` had to start sending one.
+
+## Piece 4: recording usage
+
+- **Where AI helped:** it wrote the tests first, then the code. After that it broke ten parts on purpose, such as the lock and the month end, to check that a test fails each time.
+- **Where it was wrong:** two of those breaks went unnoticed at first. The test for a refused request passed even when the transaction was left open, because it looked from the same connection it was checking. It now looks from a second one.
+- **What the old code got wrong:** any error inside a transaction closed the database connection. That was fine for the seed command, but here every `409` would have cost a new connection. Now the app undoes the transaction and keeps the connection.
