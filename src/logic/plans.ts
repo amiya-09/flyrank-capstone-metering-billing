@@ -1,5 +1,7 @@
+export type PlanId = "free" | "pro";
+
 export interface Plan {
-  id: "free" | "pro";
+  id: PlanId;
   callLimit: number;
   tokenLimit: number;
   /** 1 dollar is 1,000,000 micro-dollars. */

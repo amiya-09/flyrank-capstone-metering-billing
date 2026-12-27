@@ -1,6 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
-import { IdempotencyKeyReusedError } from "./errors.js";
+import { IdempotencyKeyReusedError, PaymentFailedError, QuotaExceededError } from "./errors.js";
+import { findReachedLimit, neverFits, type Usage } from "./limits.js";
 import { calendarMonth, isOver, type OpenPeriod, type Period } from "./periods.js";
+import type { Plan, PlanId } from "./plans.js";
+
+/** Copied from Stripe. Free customers are always active. */
+export type SubscriptionStatus = "active" | "past_due" | "unpaid";
 
 /** The four counts don't overlap: a cached input token is not also an input token. */
 export interface TokenCounts {
@@ -47,10 +52,13 @@ export interface UsageStore {
 /** The usage of one locked tenant. */
 export interface TenantUsage {
   findEvent(idempotencyKey: string): Promise<{ requestHash: string; answer: Answer } | undefined>;
+  findSubscriptionStatus(): Promise<SubscriptionStatus>;
+  findPlan(id: PlanId): Promise<Plan>;
   findOpenPeriod(): Promise<OpenPeriod | undefined>;
-  /** Returns the ID of the new period. */
-  openFreePeriod(period: Period): Promise<string>;
+  openFreePeriod(period: Period): Promise<OpenPeriod>;
   closePeriod(id: string, closedAt: Date): Promise<void>;
+  /** Adds up everything recorded in one period. */
+  usedIn(periodId: string): Promise<Usage>;
   /** Returns the answer as it was saved. */
   saveEvent(event: NewUsageEvent): Promise<Answer>;
 }
@@ -61,7 +69,11 @@ export interface RecordedUsage {
   replayed: boolean;
 }
 
-/** Records one billable request. However often it is retried, it counts once. */
+/**
+ * Records one billable request, if the plan still has room for it. However often it is retried, it
+ * counts once. The lock keeps the limit exact: nobody else can use up the room between the check
+ * and the save.
+ */
 export function recordUsage(
   store: UsageStore,
   { tenantId, idempotencyKey, tokens }: BillableRequest,
@@ -78,10 +90,17 @@ export function recordUsage(
       return { answer: earlier.answer, replayed: true };
     }
 
+    // After the key, so a retry of a recorded request gets its answer even at the limit.
+    if ((await usage.findSubscriptionStatus()) !== "active") {
+      throw new PaymentFailedError();
+    }
+    const period = await currentPeriod(usage, now);
+    await checkLimits(usage, period, { calls: 1, tokens: totalTokens(tokens) }, now);
+
     const id = randomUUID();
     const answer = await usage.saveEvent({
       id,
-      periodId: await currentPeriodId(usage, now),
+      periodId: period.id,
       idempotencyKey,
       requestHash,
       tokens,
@@ -107,10 +126,37 @@ function totalTokens(tokens: TokenCounts): number {
   );
 }
 
-async function currentPeriodId(usage: TenantUsage, now: Date): Promise<string> {
+async function checkLimits(
+  usage: TenantUsage,
+  period: OpenPeriod,
+  requested: Usage,
+  now: Date,
+): Promise<void> {
+  const plan = await usage.findPlan(period.planId);
+  const reached = findReachedLimit(plan, await usage.usedIn(period.id), requested);
+  if (!reached) {
+    return;
+  }
+
+  // A Pro period that is past its end is waiting for Stripe, so I don't know when it will reset.
+  const waitingHelps = !neverFits(reached) && now < period.endsAt;
+  throw new QuotaExceededError(
+    plan,
+    reached,
+    waitingHelps ? { at: period.endsAt, inSeconds: secondsUntil(period.endsAt, now) } : undefined,
+    plan.id === "free" ? await usage.findPlan("pro") : undefined,
+  );
+}
+
+/** Rounded up, so nobody is told to come back too early. */
+function secondsUntil(time: Date, now: Date): number {
+  return Math.ceil((time.getTime() - now.getTime()) / 1_000);
+}
+
+async function currentPeriod(usage: TenantUsage, now: Date): Promise<OpenPeriod> {
   const open = await usage.findOpenPeriod();
   if (open && !isOver(open, now)) {
-    return open.id;
+    return open;
   }
   if (open) {
     await usage.closePeriod(open.id, open.endsAt);

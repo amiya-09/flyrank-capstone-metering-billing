@@ -23,3 +23,9 @@ I built this project with an AI assistant. This is where it helped, where it was
 - **Where AI helped:** it wrote the tests first, then the code. After that it broke ten parts on purpose, such as the lock and the month end, to check that a test fails each time.
 - **Where it was wrong:** two of those breaks went unnoticed at first. The test for a refused request passed even when the transaction was left open, because it looked from the same connection it was checking. It now looks from a second one.
 - **What the old code got wrong:** any error inside a transaction closed the database connection. That was fine for the seed command, but here every `409` would have cost a new connection. Now the app undoes the transaction and keeps the connection.
+
+## Piece 5: usage limits
+
+- **Where AI helped:** it wrote the tests first, then the limit check and the two errors. After that it broke 14 parts on purpose, such as the lock and the order of the checks, to see that a test fails each time.
+- **Where it was wrong:** the test for many calls at once passed even without the lock. It sent 50 calls with 10 left, and the app has exactly 10 database connections. So without the lock 10 calls got through at once, which was the right number by luck. Now only 3 are left, and without the lock the test fails.
+- **What changed for older tests:** two tests from piece 4 used more tokens than Free allows, so they had to change once the limit was there.
