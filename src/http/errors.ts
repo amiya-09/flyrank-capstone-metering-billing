@@ -1,5 +1,11 @@
 import type { ErrorRequestHandler, RequestHandler, Response } from "express";
-import { DatabaseUnavailableError, IdempotencyKeyReusedError } from "../logic/errors.js";
+import {
+  DatabaseUnavailableError,
+  IdempotencyKeyReusedError,
+  PaymentFailedError,
+  QuotaExceededError,
+} from "../logic/errors.js";
+import { quotaMessage } from "./quota-message.js";
 
 /** Something in the request is missing or wrong. The caller sees the message, and gets a 400. */
 export class BadRequestError extends Error {
@@ -62,6 +68,22 @@ export const errorHandler: ErrorRequestHandler = (error, _req, res, next) => {
       "idempotency_key_reused",
       "This idempotency key was already used for a different request. Use a new key for each new request.",
     );
+    return;
+  }
+  if (error instanceof PaymentFailedError) {
+    sendError(
+      res,
+      402,
+      "payment_failed",
+      "The last payment for your Pro plan failed, so paid requests are on hold. Once the payment goes through, you can send this request again with the same key.",
+    );
+    return;
+  }
+  if (error instanceof QuotaExceededError) {
+    if (error.reset) {
+      res.set("Retry-After", String(error.reset.inSeconds));
+    }
+    sendError(res, 429, "quota_exceeded", quotaMessage(error));
     return;
   }
   if (error instanceof DatabaseUnavailableError) {

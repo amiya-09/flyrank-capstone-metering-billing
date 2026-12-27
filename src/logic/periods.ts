@@ -1,3 +1,5 @@
+import type { PlanId } from "./plans.js";
+
 /** The stretch of time that one allowance covers. */
 export interface Period {
   startsAt: Date;
@@ -6,7 +8,7 @@ export interface Period {
 
 export interface OpenPeriod extends Period {
   id: string;
-  planId: "free" | "pro";
+  planId: PlanId;
 }
 
 /** The calendar month in UTC. The end belongs to the next month. */

@@ -1,6 +1,14 @@
 import type { Pool, PoolClient } from "pg";
+import type { Usage } from "../logic/limits.js";
 import type { OpenPeriod, Period } from "../logic/periods.js";
-import type { Answer, NewUsageEvent, TenantUsage, UsageStore } from "../logic/usage.js";
+import type { Plan, PlanId } from "../logic/plans.js";
+import type {
+  Answer,
+  NewUsageEvent,
+  SubscriptionStatus,
+  TenantUsage,
+  UsageStore,
+} from "../logic/usage.js";
 import { runQuery } from "./query.js";
 import { inTransaction } from "./transaction.js";
 
@@ -35,6 +43,26 @@ class PostgresTenantUsage implements TenantUsage {
     return rows[0];
   }
 
+  async findSubscriptionStatus() {
+    const rows = await runQuery<{ status: SubscriptionStatus }>(
+      this.client,
+      "SELECT status FROM subscriptions WHERE tenant_id = $1",
+      [this.tenantId],
+    );
+    return rows[0]!.status;
+  }
+
+  async findPlan(id: PlanId) {
+    const rows = await runQuery<Plan>(
+      this.client,
+      `SELECT id, call_limit AS "callLimit", token_limit AS "tokenLimit",
+         monthly_price_micros AS "monthlyPriceMicros"
+       FROM plans WHERE id = $1`,
+      [id],
+    );
+    return rows[0]!;
+  }
+
   async findOpenPeriod() {
     const rows = await runQuery<OpenPeriod>(
       this.client,
@@ -46,13 +74,14 @@ class PostgresTenantUsage implements TenantUsage {
   }
 
   async openFreePeriod({ startsAt, endsAt }: Period) {
-    const rows = await runQuery<{ id: string }>(
+    const rows = await runQuery<OpenPeriod>(
       this.client,
       `INSERT INTO usage_periods (tenant_id, plan_id, starts_at, ends_at)
-       VALUES ($1, 'free', $2, $3) RETURNING id`,
+       VALUES ($1, 'free', $2, $3)
+       RETURNING id, plan_id AS "planId", starts_at AS "startsAt", ends_at AS "endsAt"`,
       [this.tenantId, startsAt, endsAt],
     );
-    return rows[0]!.id;
+    return rows[0]!;
   }
 
   async closePeriod(id: string, closedAt: Date) {
@@ -61,6 +90,20 @@ class PostgresTenantUsage implements TenantUsage {
       "UPDATE usage_periods SET closed_at = $3 WHERE tenant_id = $1 AND id = $2",
       [this.tenantId, id, closedAt],
     );
+  }
+
+  async usedIn(periodId: string): Promise<Usage> {
+    // Added up as bigint, because four large counts together don't fit in an integer.
+    // The driver returns the sum as text.
+    const rows = await runQuery<{ calls: number; tokens: string }>(
+      this.client,
+      `SELECT count(*)::int AS calls,
+         coalesce(sum(input_tokens::bigint + cached_input_tokens + output_tokens + reasoning_tokens), 0)
+           AS tokens
+       FROM usage_events WHERE tenant_id = $1 AND period_id = $2`,
+      [this.tenantId, periodId],
+    );
+    return { calls: rows[0]!.calls, tokens: Number(rows[0]!.tokens) };
   }
 
   async saveEvent({ id, periodId, idempotencyKey, requestHash, tokens, answer }: NewUsageEvent) {

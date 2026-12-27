@@ -4,9 +4,17 @@ import type { Pool, PoolClient } from "pg";
 import request from "supertest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildApp } from "../src/app.js";
-import { addCustomer, type TestCustomer } from "./customers.js";
+import { calendarMonth } from "../src/logic/periods.js";
+import {
+  addCustomer,
+  addUsage,
+  openPeriod,
+  upgradeToPro,
+  type TestCustomer,
+} from "./customers.js";
 import { createTestDatabase, type TestDatabase } from "./test-database.js";
 
+const NO_TOKENS = { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, reasoningTokens: 0 };
 const TOKENS = {
   inputTokens: 1_000,
   cachedInputTokens: 2_000,
@@ -135,7 +143,9 @@ describe("a retry", () => {
   });
 
   it("does not lose any when 50 different requests arrive at the same moment", async () => {
-    const responses = await Promise.all(Array.from({ length: 50 }, () => generate()));
+    const responses = await Promise.all(
+      Array.from({ length: 50 }, () => generate({ body: NO_TOKENS })),
+    );
 
     expect(responses.map((response) => response.status)).toEqual(Array(50).fill(200));
     expect(await eventsOf(customer)).toHaveLength(50);
@@ -247,13 +257,13 @@ describe("bad input", () => {
     }
   });
 
-  it("accepts 0 and the largest count", async () => {
-    const response = await generate({
-      body: { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, reasoningTokens: 1_000_000_000 },
-    });
+  it("accepts 0, and leaves the largest count to the limit check", async () => {
+    const zero = await generate({ body: NO_TOKENS });
+    const largest = await generate({ body: { ...NO_TOKENS, reasoningTokens: 1_000_000_000 } });
 
-    expect(response.status).toBe(200);
-    expect(response.body.usage).toMatchObject({ apiCalls: 1, totalTokens: 1_000_000_000 });
+    expect(zero.status).toBe(200);
+    expect(zero.body.usage).toMatchObject({ apiCalls: 1, totalTokens: 0 });
+    expect(largest.status).toBe(429);
   });
 
   it("answers 400 when the idempotency key is missing", async () => {
@@ -278,6 +288,138 @@ describe("bad input", () => {
     expect((await generate({ key: "k".repeat(256) })).status).toBe(400);
     expect((await generate({ key: "" })).status).toBe(400);
     expect((await generate({ key: "   " })).status).toBe(400);
+  });
+});
+
+describe("at the limit", () => {
+  const month = calendarMonth(new Date());
+  const resetDate = `1 ${month.endsAt.toLocaleString("en-GB", { month: "long", timeZone: "UTC" })} ${month.endsAt.getUTCFullYear()}`;
+
+  async function use(usage: Parameters<typeof addUsage>[3]) {
+    const period = await openPeriod(pool, customer.tenantId, "free", month);
+    await addUsage(pool, customer.tenantId, period, usage);
+  }
+
+  it("answers 429 for call 1,001, and explains why, until when and what Pro would give", async () => {
+    await use({ calls: 999 });
+    expect((await generate()).status).toBe(200);
+
+    const response = await generate();
+
+    expect(response.status).toBe(429);
+    expect(response.body).toEqual({
+      error: {
+        code: "quota_exceeded",
+        message: `You have used 1,000 of 1,000 API calls on the Free plan. Your limit resets on ${resetDate} at 00:00 UTC. Upgrading to Pro gives you 10,000.`,
+      },
+    });
+    const secondsLeft = (month.endsAt.getTime() - Date.now()) / 1_000;
+    expect(Number(response.headers["retry-after"])).toBeGreaterThanOrEqual(Math.floor(secondsLeft));
+    expect(Number(response.headers["retry-after"])).toBeLessThan(secondsLeft + 60);
+  });
+
+  it("answers 429 when the tokens don't fit, and says how many the request needs", async () => {
+    await use({ inputTokens: 98_000 });
+
+    const response = await generate();
+
+    expect(response.status).toBe(429);
+    expect(response.body.error).toEqual({
+      code: "quota_exceeded",
+      message: `This request needs 3,800 AI tokens, and you have used 98,000 of 100,000 on the Free plan. Your limit resets on ${resetDate} at 00:00 UTC. Upgrading to Pro gives you 1,000,000.`,
+    });
+  });
+
+  it("doesn't tell the customer to wait when the request could never fit", async () => {
+    const response = await generate({ body: { ...NO_TOKENS, outputTokens: 100_001 } });
+
+    expect(response.status).toBe(429);
+    expect(response.headers).not.toHaveProperty("retry-after");
+    expect(response.body.error).toEqual({
+      code: "quota_exceeded",
+      message:
+        "This request needs 100,001 AI tokens, which is more than the Free plan's whole allowance of 100,000. Waiting won't help. Send a smaller request, or upgrade to Pro, which gives you 1,000,000.",
+    });
+  });
+
+  it("doesn't suggest Pro for a request that is too large for Pro as well", async () => {
+    const response = await generate({ body: { ...NO_TOKENS, outputTokens: 1_000_001 } });
+
+    expect(response.status).toBe(429);
+    expect(response.body.error.message).toBe(
+      "This request needs 1,000,001 AI tokens, which is more than the Free plan's whole allowance of 100,000. Waiting won't help. Send a smaller request.",
+    );
+  });
+
+  it("doesn't suggest an upgrade to a Pro customer", async () => {
+    const period = await upgradeToPro(pool, customer.tenantId, month);
+    await addUsage(pool, customer.tenantId, period, { calls: 10_000 });
+
+    const response = await generate();
+
+    expect(response.status).toBe(429);
+    expect(response.body.error.message).toBe(
+      `You have used 10,000 of 10,000 API calls on the Pro plan. Your limit resets on ${resetDate} at 00:00 UTC.`,
+    );
+  });
+
+  it("gives no date to a Pro customer whose renewal is late", async () => {
+    const period = await upgradeToPro(pool, customer.tenantId, {
+      startsAt: new Date("2026-01-20T09:30:00Z"),
+      endsAt: new Date("2026-02-20T09:30:00Z"),
+    });
+    await addUsage(pool, customer.tenantId, period, { calls: 10_000 });
+
+    const response = await generate();
+
+    expect(response.status).toBe(429);
+    expect(response.headers).not.toHaveProperty("retry-after");
+    expect(response.body.error.message).toBe(
+      "You have used 10,000 of 10,000 API calls on the Pro plan. Your limit resets once your renewal is confirmed.",
+    );
+  });
+
+  it("still gives the saved answer to a retry of call 1,000", async () => {
+    await use({ calls: 999 });
+    const first = await generate({ key: "call-1000" });
+    expect((await generate()).status).toBe(429);
+
+    const retry = await generate({ key: "call-1000" });
+
+    expect(retry.status).toBe(200);
+    expect(retry.text).toBe(first.text);
+  });
+
+  it("lets exactly 3 through when 50 calls arrive together and 3 are left", async () => {
+    // Fewer than the 10 database connections. With 10 left, a missing lock would go unnoticed.
+    await use({ calls: 997 });
+
+    const responses = await Promise.all(
+      Array.from({ length: 50 }, () => generate({ body: NO_TOKENS })),
+    );
+
+    const statuses = responses.map((response) => response.status).sort();
+    expect(statuses).toEqual([...Array(3).fill(200), ...Array(47).fill(429)]);
+    expect(await eventsOf(customer)).toHaveLength(1_000);
+  });
+});
+
+describe("when a Pro payment has failed", () => {
+  it("answers 402 and says what to do", async () => {
+    await upgradeToPro(pool, customer.tenantId, calendarMonth(new Date()), "past_due");
+
+    const response = await generate();
+
+    expect(response.status).toBe(402);
+    expect(response.headers).not.toHaveProperty("retry-after");
+    expect(response.body).toEqual({
+      error: {
+        code: "payment_failed",
+        message:
+          "The last payment for your Pro plan failed, so paid requests are on hold. Once the payment goes through, you can send this request again with the same key.",
+      },
+    });
+    expect(await eventsOf(customer)).toEqual([]);
   });
 });
 
