@@ -65,8 +65,87 @@ These tests do catch the mistake. When I took out both the lock and the unique r
 
 ## Quotas
 
-- [ ] Usage is checked against the tenant's plan, and requests over the limit are rejected.
-- [ ] Responses carry the correct status codes (429 / 402) and a message explaining why.
+- [x] Usage is checked against the tenant's plan, and requests over the limit are rejected.
+- [x] Responses carry the correct status codes (429 / 402) and a message explaining why.
+
+### Call 1,000 is allowed and call 1,001 is not (piece 5)
+
+I sent 999 calls for Northwind Books, who are on Free, and all 999 got a `200`. Then I sent these three:
+
+```
+$ curl -i ... -H 'Idempotency-Key: call-1000'
+HTTP/1.1 200 OK
+{"usage":{"apiCalls":1,"inputTokens":10,"totalTokens":38,"outputTokens":5,"reasoningTokens":3,"cachedInputTokens":20},"eventId":"bccc5a63-b971-4296-9c0b-01cbcaf28f56"}
+
+$ curl -i ... -H 'Idempotency-Key: call-1001'
+HTTP/1.1 429 Too Many Requests
+Retry-After: 377307
+{"error":{"code":"quota_exceeded","message":"You have used 1,000 of 1,000 API calls on the Free plan. Your limit resets on 1 January 2027 at 00:00 UTC. Upgrading to Pro gives you 10,000."}}
+
+$ curl -i ... -H 'Idempotency-Key: call-1000'   (a retry, now that the limit is reached)
+HTTP/1.1 200 OK
+Idempotent-Replayed: true
+{"usage":{"apiCalls":1,"inputTokens":10,"totalTokens":38,"outputTokens":5,"reasoningTokens":3,"cachedInputTokens":20},"eventId":"bccc5a63-b971-4296-9c0b-01cbcaf28f56"}
+```
+
+The database has exactly 1,000 calls for them. The refused one saved nothing.
+
+### The token limit (piece 5)
+
+Blue Kettle Studio had used 98,000 of 100,000 tokens. A request for 3,800 was refused. The same key then worked for a request of 2,000, which lands exactly on the limit:
+
+```
+HTTP/1.1 429 Too Many Requests
+Retry-After: 377307
+{"error":{"code":"quota_exceeded","message":"This request needs 3,800 AI tokens, and you have used 98,000 of 100,000 on the Free plan. Your limit resets on 1 January 2027 at 00:00 UTC. Upgrading to Pro gives you 1,000,000."}}
+
+HTTP/1.1 200 OK
+{"usage":{"apiCalls":1,"inputTokens":2000,"totalTokens":2000,"outputTokens":0,"reasoningTokens":0,"cachedInputTokens":0},"eventId":"6cd8cd1e-f389-47a4-8ae5-eb665a640a98"}
+```
+
+A request for 100,001 tokens would not fit in any month, so it gets no `Retry-After`:
+
+```
+HTTP/1.1 429 Too Many Requests
+{"error":{"code":"quota_exceeded","message":"This request needs 100,001 AI tokens, which is more than the Free plan's whole allowance of 100,000. Waiting won't help. Send a smaller request, or upgrade to Pro, which gives you 1,000,000."}}
+```
+
+### A failed payment gets a 402 (piece 5)
+
+Stripe isn't connected yet, so I moved Northwind Books to Pro and set the failed payment by hand in the database. Then I sent the refused `call-1001` again, once before and once after I set the payment back to paid:
+
+```
+HTTP/1.1 402 Payment Required
+{"error":{"code":"payment_failed","message":"The last payment for your Pro plan failed, so paid requests are on hold. Once the payment goes through, you can send this request again with the same key."}}
+
+HTTP/1.1 200 OK
+{"usage":{"apiCalls":1,"inputTokens":10,"totalTokens":38,"outputTokens":5,"reasoningTokens":3,"cachedInputTokens":20},"eventId":"c9770235-de7b-4779-9db1-44d3426111dd"}
+```
+
+### The limit is exact when calls arrive together (piece 5)
+
+With one call left on Pro, I sent 50 different calls at the same moment. One got a `200` and 49 got a `429`.
+
+### The tests that prove it (piece 5)
+
+```
+$ docker compose run --rm --build test
+ ✓ tests/schema.test.ts (16 tests)
+ ✓ tests/api-keys.test.ts (10 tests)
+ ✓ tests/usage.test.ts (13 tests)
+ ✓ tests/demo-data.test.ts (6 tests)
+ ✓ tests/generate.test.ts (40 tests)
+ ✓ tests/limits.test.ts (26 tests)
+ ✓ tests/migrate.test.ts (4 tests)
+ ✓ tests/config.test.ts (9 tests)
+ ✓ tests/errors.test.ts (5 tests)
+ ✓ tests/health.test.ts (4 tests)
+
+ Test Files  10 passed (10)
+      Tests  133 passed (133)
+```
+
+`tests/limits.test.ts` checks just under, exactly at and just over both limits. `tests/generate.test.ts` checks the answers a customer sees, and sends 50 calls at once with 3 left. When I took out the lock, more than 3 of those 50 got through and the test failed.
 
 ## Cost calculation
 

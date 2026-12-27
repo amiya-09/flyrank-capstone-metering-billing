@@ -95,7 +95,7 @@ Answers `200` when the database can be reached and `503` when it can't. It needs
 Every error has the same shape, with a code for programs and a message for people:
 
 ```json
-{ "error": { "code": "quota_exceeded", "message": "You have used 1,000 of 1,000 API calls on the Free plan. Your limit resets on 1 February. Upgrading to Pro gives you 10,000." } }
+{ "error": { "code": "quota_exceeded", "message": "You have used 1,000 of 1,000 API calls on the Free plan. Your limit resets on 1 February 2027 at 00:00 UTC. Upgrading to Pro gives you 10,000." } }
 ```
 
 | Status | When |
@@ -105,9 +105,13 @@ Every error has the same shape, with a code for programs and a message for peopl
 | `402` | A Pro customer's payment has failed |
 | `404`, `413`, `415` | The address doesn't exist, the body is too large, or its format can't be read |
 | `409` | The same idempotency key with a different request, or a second Pro subscription |
-| `429` | This request would go over the call or token limit. Sent with `Retry-After` when I know the reset date |
+| `429` | This request would go over the call or token limit. Sent with `Retry-After` when I know the reset date and waiting helps |
 | `500` | A bug on my side. The details go to the log and not to the caller |
 | `503` | The database or Stripe can't be reached. It is safe to send the request again with the same key |
+
+A request is allowed or refused as a whole. With 98,000 of 100,000 tokens used, a request for 3,800 gets a `429`, and a request for 2,000 still fits.
+
+Two cases of `429` come without `Retry-After`. A request that is larger than the whole allowance would never fit, so the message says to send a smaller one or upgrade. And when a Pro renewal is late, only Stripe can say when the next period starts.
 
 ## Idempotency plan
 

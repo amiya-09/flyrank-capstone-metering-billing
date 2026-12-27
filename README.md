@@ -2,7 +2,7 @@
 
 A backend service for a company that sells software by subscription. For each customer it answers three questions: how much have they used, what does it cost, and have they reached their limit?
 
-**Where it stands:** I am building this in small pieces. The app, the demo customers, the API keys and the metering work. Limits, pricing and Stripe come next. The full plan is in [docs/DESIGN.md](docs/DESIGN.md).
+**Where it stands:** I am building this in small pieces. The app, the demo customers, the API keys, the metering and the limits work. Pricing and Stripe come next. The full plan is in [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Run it
 
@@ -50,6 +50,18 @@ If port 3000 is already taken, copy `.env.example` to `.env` and change `PORT`. 
 
 To stop, press Ctrl+C. To also delete the database, run `docker compose down -v`.
 
+## Reach the limit
+
+Free allows 1,000 calls and 100,000 tokens a month. The quickest way to see a limit is with tokens. Send the request above with a new key and `"inputTokens":90000`, and then once more with another new key. The second one gets a `429`:
+
+```
+{"error":{"code":"quota_exceeded","message":"This request needs 92,800 AI tokens, and you have used 96,600 of 100,000 on the Free plan. ..."}}
+```
+
+A refused request saves nothing, so its key can be used again later. The `Retry-After` header says how many seconds are left until the limit resets.
+
+A `402` means something else: the last payment for Pro failed. You can't see that one yet, because Pro needs Stripe.
+
 ## Run the tests
 
 ```
@@ -74,6 +86,7 @@ The tables are in `migrations`, as numbered SQL files. At startup the app runs t
 
 ## Known limits
 
-- Nobody is blocked at their limit yet, and the answer doesn't show a cost yet.
+- The answer doesn't show a cost yet.
+- Nobody can upgrade to Pro yet, although the message at the limit suggests it.
 - There is no way to sign up. The only customers are the two from the demo data.
 - PostgreSQL has no port on your computer, so it can't clash with another database there. To look inside, run `docker compose exec db psql -U billing billing`.
