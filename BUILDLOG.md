@@ -29,3 +29,10 @@ I built this project with an AI assistant. This is where it helped, where it was
 - **Where AI helped:** it wrote the tests first, then the limit check and the two errors. After that it broke 14 parts on purpose, such as the lock and the order of the checks, to see that a test fails each time.
 - **Where it was wrong:** the test for many calls at once passed even without the lock. It sent 50 calls with 10 left, and the app has exactly 10 database connections. So without the lock 10 calls got through at once, which was the right number by luck. Now only 3 are left, and without the lock the test fails.
 - **What changed for older tests:** two tests from piece 4 used more tokens than Free allows, so they had to change once the limit was there.
+
+## Piece 6: pricing
+
+- **Where AI helped:** it explained the pricing, wrote the tests first and then the code. After that it broke 13 parts on purpose, such as the price of reasoning tokens and the rounding, to see that a test fails each time.
+- **What I changed:** it recommended one price list for all usage, old and new. I chose to save the prices with every event, so that old usage keeps its cost and I can always show how it was worked out.
+- **Where it was wrong:** one of the 13 breaks went unnoticed. Rounding everything up passed all the tests, because today's prices only ever leave exactly half a micro-dollar, and a half goes up anyway. There is now a test with a price that leaves less than half.
+- **What changed for older tests:** the ones that save events directly now have to send prices, because the database refuses an event without them.

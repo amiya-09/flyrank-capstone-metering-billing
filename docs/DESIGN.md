@@ -37,7 +37,7 @@ IDs, `created_at` and similar columns are left out. All times are UTC. Money is 
 | `plans` | `free` or `pro`, call limit, token limit, monthly price | Limits are above zero |
 | `subscriptions` | `tenant_id`, `plan_id`, `status`, `stripe_subscription_id`, period start and end from Stripe | One row per tenant. Free tenants have one too. Pro is only possible with a Stripe subscription |
 | `usage_periods` | `tenant_id`, `plan_id`, `starts_at`, `ends_at`, `closed_at` | Only one open period per tenant. The same period can't be created twice |
-| `usage_events` | `tenant_id`, `period_id`, `idempotency_key`, `request_hash`, four token counts, `response` | `(tenant_id, idempotency_key)` is unique. Counts can't be negative. The period must belong to the same tenant |
+| `usage_events` | `tenant_id`, `period_id`, `idempotency_key`, `request_hash`, four token counts, four prices, `response` | `(tenant_id, idempotency_key)` is unique. Counts and prices can't be negative. The period must belong to the same tenant |
 | `stripe_events` | Stripe's event ID, type, subscription ID, `status`, `attempts`, `next_attempt_at`, `last_error` | Event ID is unique |
 
 One usage event is one billable request. It counts as one API call and also carries its tokens, so a request can never be half recorded.
@@ -72,7 +72,7 @@ Needs an `Idempotency-Key` header of 1 to 255 characters. The token counts are s
 
 All four are required, even when one is 0. If a missing count were taken as 0, a misspelled name would lower the bill without anyone noticing.
 
-The four counts don't overlap, so this request uses 3,800 tokens of the allowance. The answer is `200` with the event ID, the usage recorded and the cost of this request.
+The four counts don't overlap, so this request uses 3,800 tokens of the allowance. The answer is `200` with the event ID, the usage recorded and the cost of this request, as `"costMicros": 12000`.
 
 ### `GET /usage`
 
@@ -125,7 +125,7 @@ All of this happens in one database transaction:
    - Found, different request: `409`. This is a mistake, not a retry.
 3. If the payment has failed: `402`.
 4. Find the open period, and add this request to what is already used. If calls or tokens would go over the limit: `429`.
-5. Save the event together with its response, and commit.
+5. Work out the cost. Save the event together with its prices and its response, and commit.
 
 The key is checked before the limit, so a retry of call 1,000 gets its original answer and not a `429`.
 
@@ -169,6 +169,10 @@ Prices live in one config file and are pinned by tests. Token prices are per mil
 | 1 million output or reasoning tokens | 10,000,000 |
 
 I add up the tokens by type first, work out the cost, and round once at the end. Half a micro-dollar rounds up. The example request above costs 12,000 micro-dollars, or $0.012.
+
+Each event keeps the four prices it was recorded at. If I change a price, old usage keeps its old cost, past months stay the same, and I can show how any cost was worked out. When one period has events at different prices, each part is priced with its own, and the total is still rounded once.
+
+Because of that rounding, the costs of single requests can add up to slightly more than the total. Two requests with one cached token each show 1,001 and 1,001, but together they cost 2,001. The total is the correct figure. The gap is at most half a micro-dollar per request, so half a cent on a full Pro allowance.
 
 ## What I am not building
 
