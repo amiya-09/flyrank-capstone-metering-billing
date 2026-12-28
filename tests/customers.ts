@@ -2,7 +2,7 @@ import type { Pool } from "pg";
 import { generateApiKey, hashApiKey } from "../src/logic/api-keys.js";
 import type { Period } from "../src/logic/periods.js";
 import { PLANS, type PlanId } from "../src/logic/plans.js";
-import { PRICES } from "../src/logic/prices.js";
+import { PRICES, type Prices } from "../src/logic/prices.js";
 import type { SubscriptionStatus, TokenCounts } from "../src/logic/usage.js";
 
 export interface TestCustomer {
@@ -76,6 +76,7 @@ export async function addUsage(
   tenantId: string,
   periodId: string,
   { calls = 1, ...tokens }: { calls?: number } & Partial<TokenCounts>,
+  prices: Prices = PRICES,
 ): Promise<void> {
   await pool.query(
     `INSERT INTO usage_events (tenant_id, period_id, idempotency_key, request_hash, response,
@@ -96,10 +97,10 @@ export async function addUsage(
       tokens.cachedInputTokens ?? 0,
       tokens.outputTokens ?? 0,
       tokens.reasoningTokens ?? 0,
-      PRICES.callPriceMicros,
-      PRICES.inputPriceMicros,
-      PRICES.cachedInputPriceMicros,
-      PRICES.outputPriceMicros,
+      prices.callPriceMicros,
+      prices.inputPriceMicros,
+      prices.cachedInputPriceMicros,
+      prices.outputPriceMicros,
     ],
   );
 }

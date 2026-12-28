@@ -1,6 +1,7 @@
 import type { Pool, PoolClient } from "pg";
+import type { PricedUsage } from "../logic/cost.js";
 import type { Usage } from "../logic/limits.js";
-import type { OpenPeriod, Period } from "../logic/periods.js";
+import type { ClosedPeriod, OpenPeriod, Period } from "../logic/periods.js";
 import type { Plan, PlanId } from "../logic/plans.js";
 import type {
   Answer,
@@ -106,6 +107,40 @@ class PostgresTenantUsage implements TenantUsage {
     return { calls: rows[0]!.calls, tokens: Number(rows[0]!.tokens) };
   }
 
+  async findEarlierPeriods(limit: number) {
+    return runQuery<ClosedPeriod>(
+      this.client,
+      `SELECT id, plan_id AS "planId", starts_at AS "startsAt", closed_at AS "endsAt"
+       FROM usage_periods AS period
+       WHERE tenant_id = $1 AND closed_at IS NOT NULL AND EXISTS (
+         SELECT 1 FROM usage_events WHERE tenant_id = $1 AND period_id = period.id
+       )
+       ORDER BY closed_at DESC LIMIT $2`,
+      [this.tenantId, limit],
+    );
+  }
+
+  async pricedUsageIn(periodIds: string[]) {
+    const rows = await runQuery<PricedUsageRow>(
+      this.client,
+      `SELECT period_id, count(*)::int AS calls,
+         sum(input_tokens) AS input_tokens,
+         sum(cached_input_tokens) AS cached_input_tokens,
+         sum(output_tokens) AS output_tokens,
+         sum(reasoning_tokens) AS reasoning_tokens,
+         call_price_micros, input_price_micros, cached_input_price_micros, output_price_micros
+       FROM usage_events WHERE tenant_id = $1 AND period_id = ANY($2)
+       GROUP BY period_id,
+         call_price_micros, input_price_micros, cached_input_price_micros, output_price_micros`,
+      [this.tenantId, periodIds],
+    );
+    const usage = new Map<string, PricedUsage[]>();
+    for (const row of rows) {
+      usage.set(row.period_id, [...(usage.get(row.period_id) ?? []), toPricedUsage(row)]);
+    }
+    return usage;
+  }
+
   async saveEvent({
     id,
     periodId,
@@ -143,4 +178,34 @@ class PostgresTenantUsage implements TenantUsage {
     );
     return rows[0]!.answer;
   }
+}
+
+interface PricedUsageRow {
+  period_id: string;
+  calls: number;
+  // PostgreSQL adds these up as bigint, and the driver returns a bigint as text.
+  input_tokens: string;
+  cached_input_tokens: string;
+  output_tokens: string;
+  reasoning_tokens: string;
+  call_price_micros: number;
+  input_price_micros: number;
+  cached_input_price_micros: number;
+  output_price_micros: number;
+}
+
+function toPricedUsage(row: PricedUsageRow): PricedUsage {
+  return {
+    calls: row.calls,
+    inputTokens: Number(row.input_tokens),
+    cachedInputTokens: Number(row.cached_input_tokens),
+    outputTokens: Number(row.output_tokens),
+    reasoningTokens: Number(row.reasoning_tokens),
+    prices: {
+      callPriceMicros: row.call_price_micros,
+      inputPriceMicros: row.input_price_micros,
+      cachedInputPriceMicros: row.cached_input_price_micros,
+      outputPriceMicros: row.output_price_micros,
+    },
+  };
 }

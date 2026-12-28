@@ -11,6 +11,12 @@ export interface OpenPeriod extends Period {
   planId: PlanId;
 }
 
+/** A period that has ended. After a change of plan, its end is the moment of the change. */
+export interface ClosedPeriod extends Period {
+  id: string;
+  planId: PlanId;
+}
+
 /** The calendar month in UTC. The end belongs to the next month. */
 export function calendarMonth(now: Date): Period {
   const year = now.getUTCFullYear();

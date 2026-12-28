@@ -149,7 +149,7 @@ $ docker compose run --rm --build test
 
 ## Cost calculation
 
-- [ ] Monthly usage rolls up into a cost figure per tenant.
+- [x] Monthly usage rolls up into a cost figure per tenant.
 - [x] AI token pricing handles cached input tokens, reasoning tokens and output pricing correctly.
 - [x] Pricing constants are pinned and covered by tests.
 
@@ -205,6 +205,53 @@ $ docker compose run --rm --build test
 
 `tests/cost.test.ts` has the pinned tests: the price list itself, each type alone, the example above and the rounding. The expected costs are numbers I worked out by hand, so a changed price makes them fail. `tests/usage.test.ts` checks that a price change doesn't touch earlier events.
 
+### Usage adds up to one figure per customer (piece 7)
+
+I sent the example request three times with new keys, and repeated the last one. Each costs 12,000, so the total must be 36,000. The repeat is not in it:
+
+```
+$ curl -s localhost:3000/usage -H "Authorization: Bearer $KEY"
+{"plan":"free","status":"active","period":{"startsAt":"2026-12-01T00:00:00.000Z","endsAt":"2027-01-01T00:00:00.000Z"},"apiCalls":{"used":3,"limit":1000,"remaining":997},"tokens":{"used":11400,"limit":100000,"remaining":88600},"costMicros":36000,"earlierPeriods":[]}
+```
+
+### An old month keeps its cost (piece 7)
+
+I can't wait for a month to end, so I moved these three requests to November in the database. Then I doubled the output price in a copy of the code, and sent the same request once more. The new one costs 20,000, and November stays at 36,000:
+
+```
+{"plan":"free","status":"active","period":{"startsAt":"2026-12-01T00:00:00.000Z","endsAt":"2027-01-01T00:00:00.000Z"},"apiCalls":{"used":1,"limit":1000,"remaining":999},"tokens":{"used":3800,"limit":100000,"remaining":96200},"costMicros":20000,"earlierPeriods":[{"plan":"free","period":{"startsAt":"2026-11-01T00:00:00.000Z","endsAt":"2026-12-01T00:00:00.000Z"},"apiCalls":{"used":3},"tokens":{"used":11400},"costMicros":36000}]}
+```
+
+After that I went back to the normal price and sent one more. December now has one request at each price, 20,000 + 12,000:
+
+```
+"apiCalls":{"used":2,"limit":1000,"remaining":998},"tokens":{"used":7600,"limit":100000,"remaining":92400},"costMicros":32000
+```
+
+### The tests that prove it (piece 7)
+
+```
+$ docker compose run --rm --build test
+ ✓ tests/usage-report.test.ts (17 tests)
+ ✓ tests/schema.test.ts (20 tests)
+ ✓ tests/usage.test.ts (15 tests)
+ ✓ tests/limits.test.ts (26 tests)
+ ✓ tests/api-keys.test.ts (10 tests)
+ ✓ tests/generate.test.ts (40 tests)
+ ✓ tests/cost.test.ts (20 tests)
+ ✓ tests/migrate.test.ts (5 tests)
+ ✓ tests/get-usage.test.ts (7 tests)
+ ✓ tests/errors.test.ts (5 tests)
+ ✓ tests/config.test.ts (9 tests)
+ ✓ tests/demo-data.test.ts (6 tests)
+ ✓ tests/health.test.ts (4 tests)
+
+ Test Files  13 passed (13)
+      Tests  184 passed (184)
+```
+
+`tests/usage-report.test.ts` checks the sums, a price change in the middle of a month, the month end, the upgrade to Pro and the list of earlier periods. `tests/get-usage.test.ts` checks the answer a customer sees, also at the limit and after a failed payment. `tests/cost.test.ts` now also pins a total with two prices.
+
 ## Stripe integration
 
 - [ ] Subscription checkout works end to end in Stripe test mode.
@@ -212,9 +259,40 @@ $ docker compose run --rm --build test
 
 ## Data model, tests and documentation
 
-- [ ] The database includes tenants, plans, subscriptions and usage events, and customer data is isolated per tenant.
+- [x] The database includes tenants, plans, subscriptions and usage events, and customer data is isolated per tenant.
 - [ ] Tests cover duplicate usage, quota boundaries (at, just under, over), cost calculations, invalid webhooks and duplicate webhooks.
 - [ ] README, architecture diagram and setup instructions, and the submission files are present.
+
+### The tables (piece 3)
+
+```
+$ docker compose exec db psql -U billing billing -c '\dt'
+ Schema |       Name        | Type  |  Owner  
+--------+-------------------+-------+---------
+ public | api_keys          | table | billing
+ public | plans             | table | billing
+ public | schema_migrations | table | billing
+ public | stripe_events     | table | billing
+ public | subscriptions     | table | billing
+ public | tenants           | table | billing
+ public | usage_events      | table | billing
+ public | usage_periods     | table | billing
+```
+
+### Each customer sees only their own data (piece 7)
+
+Northwind Books had used the service, and Blue Kettle Studio had not. I asked with Blue Kettle's key and put Northwind's ID in the address. The ID is ignored:
+
+```
+$ curl -s "localhost:3000/usage?tenantId=00000000-0000-4000-8000-000000000001" -H "Authorization: Bearer $BLUE_KETTLE_KEY"
+{"plan":"free","status":"active","period":{"startsAt":"2026-12-01T00:00:00.000Z","endsAt":"2027-01-01T00:00:00.000Z"},"apiCalls":{"used":0,"limit":1000,"remaining":1000},"tokens":{"used":0,"limit":100000,"remaining":100000},"costMicros":0,"earlierPeriods":[]}
+```
+
+The tests check this at three levels, and all of them are in the run above:
+
+- **Reading:** a customer sees only their own usage, now and in earlier periods (`tests/get-usage.test.ts`).
+- **Writing:** a `tenantId` in the body is ignored, and two customers can use the same idempotency key (`tests/generate.test.ts`).
+- **The database itself:** it refuses an event in another customer's period (`tests/schema.test.ts`).
 
 ## Groundwork
 
@@ -255,7 +333,7 @@ $ docker compose run --rm --build test
 
 ### Only a working API key gets in (piece 3)
 
-`/usage` doesn't exist yet, so `404` means that the key was accepted.
+`/usage` didn't exist yet at this point, so `404` means that the key was accepted.
 
 ```
 $ docker compose run --rm --build seed
