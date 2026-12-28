@@ -2,7 +2,7 @@
 
 A backend service for a company that sells software by subscription. For each customer it answers three questions: how much have they used, what does it cost, and have they reached their limit?
 
-**Where it stands:** I am building this in small pieces. The app, the demo customers, the API keys, the metering and the limits work. Pricing and Stripe come next. The full plan is in [docs/DESIGN.md](docs/DESIGN.md).
+**Where it stands:** I am building this in small pieces. The app, the demo customers, the API keys, the metering, the limits and the pricing work. `GET /usage` and Stripe come next. The full plan is in [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Run it
 
@@ -42,7 +42,7 @@ curl -i -X POST http://localhost:3000/generate \
   -d '{"inputTokens":1000,"cachedInputTokens":2000,"outputTokens":500,"reasoningTokens":300}'
 ```
 
-Run it a second time without changing anything. You get the same `eventId` and an extra header, `Idempotent-Replayed: true`, and nothing new is counted. That is what makes a retry safe.
+Run it a second time without changing anything. You get the same answer and an extra header, `Idempotent-Replayed: true`, and nothing new is counted. That is what makes a retry safe.
 
 Change a number but keep the key, and you get a `409`. A new request needs a new key.
 
@@ -61,6 +61,22 @@ Free allows 1,000 calls and 100,000 tokens a month. The quickest way to see a li
 A refused request saves nothing, so its key can be used again later. The `Retry-After` header says how many seconds are left until the limit resets.
 
 A `402` means something else: the last payment for Pro failed. You can't see that one yet, because Pro needs Stripe.
+
+## What a request costs
+
+The answer to `POST /generate` ends with the cost, in micro-dollars. 1 dollar is 1,000,000, so `"costMicros": 12000` is $0.012. This is how the request above gets there:
+
+| Part | Price | Micro-dollars |
+| --- | --- | --- |
+| 1 call | $0.001 each | 1,000 |
+| 1,000 input tokens | $2 per million | 2,000 |
+| 2,000 cached input tokens | $0.50 per million | 1,000 |
+| 500 output tokens | $10 per million | 5,000 |
+| 300 reasoning tokens | $10 per million, the same as output | 3,000 |
+
+`totalTokens` is only for the limit. The cost never uses it, because each type has its own price.
+
+The prices are made up, and they live in `src/logic/prices.ts`. Each event is saved with the prices of that moment. If I change one, it counts for new requests only, and old usage keeps its cost.
 
 ## Run the tests
 
@@ -86,7 +102,8 @@ The tables are in `migrations`, as numbered SQL files. At startup the app runs t
 
 ## Known limits
 
-- The answer doesn't show a cost yet.
+- There is no monthly total yet. Each answer shows only the cost of its own request.
+- A price change needs a new version of the app, because the prices are in the code.
 - Nobody can upgrade to Pro yet, although the message at the limit suggests it.
 - There is no way to sign up. The only customers are the two from the demo data.
 - PostgreSQL has no port on your computer, so it can't clash with another database there. To look inside, run `docker compose exec db psql -U billing billing`.

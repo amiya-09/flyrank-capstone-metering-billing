@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { PostgresUsage } from "../src/data/postgres-usage.js";
+import { PRICES } from "../src/logic/prices.js";
 import { recordUsage, type TokenCounts } from "../src/logic/usage.js";
 import { addCustomer, addUsage, openPeriod, upgradeToPro } from "./customers.js";
 import { createTestDatabase, type TestDatabase } from "./test-database.js";
@@ -42,6 +43,7 @@ function record({ tokens = {}, at = "2026-01-25T12:00:00Z", key = randomUUID() }
     new PostgresUsage(pool),
     { tenantId, idempotencyKey: key, tokens: { ...NO_TOKENS, ...tokens } },
     new Date(at),
+    PRICES,
   );
 }
 

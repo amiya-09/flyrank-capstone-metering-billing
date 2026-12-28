@@ -150,8 +150,60 @@ $ docker compose run --rm --build test
 ## Cost calculation
 
 - [ ] Monthly usage rolls up into a cost figure per tenant.
-- [ ] AI token pricing handles cached input tokens, reasoning tokens and output pricing correctly.
-- [ ] Pricing constants are pinned and covered by tests.
+- [x] AI token pricing handles cached input tokens, reasoning tokens and output pricing correctly.
+- [x] Pricing constants are pinned and covered by tests.
+
+### Each type of token has its own price (piece 6)
+
+This is the example from the design doc. By hand it is 1,000 for the call, 2,000 for input, 1,000 for cached input, 5,000 for output and 3,000 for reasoning, so 12,000 micro-dollars or $0.012:
+
+```
+$ curl -i ... -H 'Idempotency-Key: order-1' -d '{"inputTokens":1000,"cachedInputTokens":2000,"outputTokens":500,"reasoningTokens":300}'
+HTTP/1.1 200 OK
+{"usage":{"apiCalls":1,"inputTokens":1000,"totalTokens":3800,"outputTokens":500,"reasoningTokens":300,"cachedInputTokens":2000},"eventId":"2e6c262b-7b44-424c-837b-626a7a540bab","costMicros":12000}
+```
+
+Then I sent one type at a time. Each cost includes 1,000 for the call. Cached input is cheaper than input, and reasoning costs the same as output:
+
+| Tokens sent | `costMicros` |
+| --- | --- |
+| 2,000 input | 5000 |
+| 2,000 cached input | 2000 |
+| 300 output | 4000 |
+| 300 reasoning | 4000 |
+
+### A price change leaves old usage alone (piece 6)
+
+I doubled the output price in a copy of the code and started that version on the same database. The retry of `order-1` still costs 12,000. The same request with a new key costs 20,000:
+
+```
+ idempotency_key | output_tokens | reasoning_tokens | output_price_micros | cost_micros
+-----------------+---------------+------------------+---------------------+-------------
+ order-1         |           500 |              300 |            10000000 | 12000
+ order-2         |           500 |              300 |            20000000 | 20000
+```
+
+### The tests that prove it (piece 6)
+
+```
+$ docker compose run --rm --build test
+ ✓ tests/schema.test.ts (20 tests)
+ ✓ tests/usage.test.ts (15 tests)
+ ✓ tests/api-keys.test.ts (10 tests)
+ ✓ tests/migrate.test.ts (5 tests)
+ ✓ tests/limits.test.ts (26 tests)
+ ✓ tests/generate.test.ts (40 tests)
+ ✓ tests/cost.test.ts (17 tests)
+ ✓ tests/errors.test.ts (5 tests)
+ ✓ tests/config.test.ts (9 tests)
+ ✓ tests/demo-data.test.ts (6 tests)
+ ✓ tests/health.test.ts (4 tests)
+
+ Test Files  11 passed (11)
+      Tests  157 passed (157)
+```
+
+`tests/cost.test.ts` has the pinned tests: the price list itself, each type alone, the example above and the rounding. The expected costs are numbers I worked out by hand, so a changed price makes them fail. `tests/usage.test.ts` checks that a price change doesn't touch earlier events.
 
 ## Stripe integration
 

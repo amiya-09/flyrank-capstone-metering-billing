@@ -1,8 +1,9 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { migrate } from "../src/data/migrate.js";
+import { addCustomer, openPeriod } from "./customers.js";
 import { createEmptyDatabase, type TestDatabase } from "./test-database.js";
 
 let database: TestDatabase;
@@ -73,5 +74,39 @@ describe("migrate", () => {
     await Promise.all([1, 2, 3, 4].map(() => migrate(database.pool, directory)));
 
     expect(await notes()).toEqual(["first"]);
+  });
+});
+
+describe("002_save_prices_with_usage.sql", () => {
+  it("gives the events from before the price list the first prices", async () => {
+    const { pool } = database;
+    await copyFile("migrations/001_create_tables.sql", join(directory, "001_create_tables.sql"));
+    await migrate(pool, directory);
+    const { tenantId } = await addCustomer(pool);
+    const periodId = await openPeriod(pool, tenantId, "free", {
+      startsAt: new Date("2026-01-01T00:00:00Z"),
+      endsAt: new Date("2026-02-01T00:00:00Z"),
+    });
+    await pool.query(
+      `INSERT INTO usage_events (tenant_id, period_id, idempotency_key, request_hash, input_tokens,
+         cached_input_tokens, output_tokens, reasoning_tokens, response)
+       VALUES ($1, $2, 'order-1', repeat('0', 64), 1, 2, 3, 4, '{}')`,
+      [tenantId, periodId],
+    );
+
+    expect(await migrate(pool)).toContain("002_save_prices_with_usage.sql");
+
+    const { rows } = await pool.query(
+      `SELECT call_price_micros, input_price_micros, cached_input_price_micros, output_price_micros
+       FROM usage_events`,
+    );
+    expect(rows).toEqual([
+      {
+        call_price_micros: 1_000,
+        input_price_micros: 2_000_000,
+        cached_input_price_micros: 500_000,
+        output_price_micros: 10_000_000,
+      },
+    ]);
   });
 });

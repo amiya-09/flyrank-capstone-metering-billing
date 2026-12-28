@@ -3,6 +3,7 @@ import type { Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { PostgresUsage } from "../src/data/postgres-usage.js";
 import { calendarMonth } from "../src/logic/periods.js";
+import { PRICES } from "../src/logic/prices.js";
 import { hashRequest, recordUsage } from "../src/logic/usage.js";
 import { addCustomer } from "./customers.js";
 import { createTestDatabase, type TestDatabase } from "./test-database.js";
@@ -25,11 +26,12 @@ beforeEach(async () => {
 });
 
 /** Records one request as if it was sent at the given time. */
-function recordAt(time: string, idempotencyKey: string = randomUUID()) {
+function recordAt(time: string, idempotencyKey: string = randomUUID(), prices = PRICES) {
   return recordUsage(
     new PostgresUsage(pool),
     { tenantId, idempotencyKey, tokens: TOKENS },
     new Date(time),
+    prices,
   );
 }
 
@@ -118,6 +120,53 @@ describe("a retry after the month has ended", () => {
 
     expect(retry).toEqual({ answer: first.answer, replayed: true });
     expect((await periods()).map((period) => period.events)).toEqual([1]);
+  });
+});
+
+describe("a price change", () => {
+  const DOUBLED = {
+    callPriceMicros: 2_000,
+    inputPriceMicros: 4_000_000,
+    cachedInputPriceMicros: 1_000_000,
+    outputPriceMicros: 20_000_000,
+  };
+
+  it("counts for new requests, and leaves the earlier ones at the price they were made at", async () => {
+    const before = await recordAt("2026-01-10T00:00:00Z", "before", PRICES);
+    const after = await recordAt("2026-01-20T00:00:00Z", "after", DOUBLED);
+
+    // 1 call, 1 input, 2 cached, 3 output and 4 reasoning tokens: 1,000 + 2 + 1 + 30 + 40
+    expect(before.answer.costMicros).toBe(1_073);
+    expect(after.answer.costMicros).toBe(2_146);
+    const { rows } = await pool.query(
+      `SELECT idempotency_key, call_price_micros, input_price_micros, cached_input_price_micros,
+         output_price_micros
+       FROM usage_events WHERE tenant_id = $1 ORDER BY created_at`,
+      [tenantId],
+    );
+    expect(rows).toEqual([
+      {
+        idempotency_key: "before",
+        call_price_micros: 1_000,
+        input_price_micros: 2_000_000,
+        cached_input_price_micros: 500_000,
+        output_price_micros: 10_000_000,
+      },
+      {
+        idempotency_key: "after",
+        call_price_micros: 2_000,
+        input_price_micros: 4_000_000,
+        cached_input_price_micros: 1_000_000,
+        output_price_micros: 20_000_000,
+      },
+    ]);
+  });
+
+  it("doesn't change the answer to a retry of an earlier request", async () => {
+    const first = await recordAt("2026-01-10T00:00:00Z", "order-1", PRICES);
+    const retry = await recordAt("2026-01-20T00:00:00Z", "order-1", DOUBLED);
+
+    expect(retry).toEqual({ answer: first.answer, replayed: true });
   });
 });
 
