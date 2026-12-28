@@ -1,4 +1,5 @@
 import { Router, type Request } from "express";
+import { PRICES } from "../../logic/prices.js";
 import { recordUsage, type TokenCounts, type UsageStore } from "../../logic/usage.js";
 import { tenantIdOf } from "../api-key.js";
 import { BadRequestError } from "../errors.js";
@@ -22,6 +23,7 @@ export function generateRoutes(store: UsageStore): Router {
         tokens: readTokenCounts(req.body),
       },
       new Date(),
+      PRICES,
     );
     if (replayed) {
       res.set("Idempotent-Replayed", "true");

@@ -2,6 +2,7 @@ import type { Pool } from "pg";
 import { generateApiKey, hashApiKey } from "../src/logic/api-keys.js";
 import type { Period } from "../src/logic/periods.js";
 import { PLANS, type PlanId } from "../src/logic/plans.js";
+import { PRICES } from "../src/logic/prices.js";
 import type { SubscriptionStatus, TokenCounts } from "../src/logic/usage.js";
 
 export interface TestCustomer {
@@ -78,12 +79,14 @@ export async function addUsage(
 ): Promise<void> {
   await pool.query(
     `INSERT INTO usage_events (tenant_id, period_id, idempotency_key, request_hash, response,
-       input_tokens, cached_input_tokens, output_tokens, reasoning_tokens)
+       input_tokens, cached_input_tokens, output_tokens, reasoning_tokens,
+       call_price_micros, input_price_micros, cached_input_price_micros, output_price_micros)
      SELECT $1, $2, 'earlier-' || gen_random_uuid(), repeat('0', 64), '{}',
        CASE n WHEN 1 THEN $4::int ELSE 0 END,
        CASE n WHEN 1 THEN $5::int ELSE 0 END,
        CASE n WHEN 1 THEN $6::int ELSE 0 END,
-       CASE n WHEN 1 THEN $7::int ELSE 0 END
+       CASE n WHEN 1 THEN $7::int ELSE 0 END,
+       $8, $9, $10, $11
      FROM generate_series(1, $3::int) AS n`,
     [
       tenantId,
@@ -93,6 +96,10 @@ export async function addUsage(
       tokens.cachedInputTokens ?? 0,
       tokens.outputTokens ?? 0,
       tokens.reasoningTokens ?? 0,
+      PRICES.callPriceMicros,
+      PRICES.inputPriceMicros,
+      PRICES.cachedInputPriceMicros,
+      PRICES.outputPriceMicros,
     ],
   );
 }

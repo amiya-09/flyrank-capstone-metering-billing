@@ -63,7 +63,7 @@ async function eventsOf({ tenantId }: TestCustomer) {
 }
 
 describe("POST /generate", () => {
-  it("records one usage event and says what it recorded", async () => {
+  it("records one usage event, and says what it recorded and what it costs", async () => {
     const response = await generate({ key: "order-1" });
 
     expect(response.status).toBe(200);
@@ -71,6 +71,7 @@ describe("POST /generate", () => {
     expect(response.body).toEqual({
       eventId: expect.any(String),
       usage: { apiCalls: 1, ...TOKENS, totalTokens: 3_800 },
+      costMicros: 12_000,
     });
     expect(await eventsOf(customer)).toEqual([
       {

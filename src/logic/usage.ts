@@ -1,8 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
+import { costMicros } from "./cost.js";
 import { IdempotencyKeyReusedError, PaymentFailedError, QuotaExceededError } from "./errors.js";
 import { findReachedLimit, neverFits, type Usage } from "./limits.js";
 import { calendarMonth, isOver, type OpenPeriod, type Period } from "./periods.js";
 import type { Plan, PlanId } from "./plans.js";
+import type { Prices } from "./prices.js";
 
 /** Copied from Stripe. Free customers are always active. */
 export type SubscriptionStatus = "active" | "past_due" | "unpaid";
@@ -26,6 +28,8 @@ export interface BillableRequest {
 export interface Answer {
   eventId: string;
   usage: TokenCounts & { apiCalls: 1; totalTokens: number };
+  /** What this request cost, at the prices of the moment it was recorded. */
+  costMicros: number;
 }
 
 export interface NewUsageEvent {
@@ -34,6 +38,7 @@ export interface NewUsageEvent {
   idempotencyKey: string;
   requestHash: string;
   tokens: TokenCounts;
+  prices: Prices;
   answer: Answer;
 }
 
@@ -78,6 +83,7 @@ export function recordUsage(
   store: UsageStore,
   { tenantId, idempotencyKey, tokens }: BillableRequest,
   now: Date,
+  prices: Prices,
 ): Promise<RecordedUsage> {
   const requestHash = hashRequest(tokens);
 
@@ -104,7 +110,12 @@ export function recordUsage(
       idempotencyKey,
       requestHash,
       tokens,
-      answer: { eventId: id, usage: { apiCalls: 1, ...tokens, totalTokens: totalTokens(tokens) } },
+      prices,
+      answer: {
+        eventId: id,
+        usage: { apiCalls: 1, ...tokens, totalTokens: totalTokens(tokens) },
+        costMicros: costMicros({ calls: 1, ...tokens }, prices),
+      },
     });
     return { answer, replayed: false };
   });

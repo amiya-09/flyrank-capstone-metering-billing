@@ -46,6 +46,10 @@ const event = (tenantId: string, periodId: string, row = {}) => ({
   cached_input_tokens: 0,
   output_tokens: 0,
   reasoning_tokens: 0,
+  call_price_micros: 1,
+  input_price_micros: 1,
+  cached_input_price_micros: 1,
+  output_price_micros: 1,
   response: {},
   ...row,
 });
@@ -87,6 +91,25 @@ describe("usage_events", () => {
       ).rejects.toMatchObject({ constraint: `usage_events_${column}_check` });
     },
   );
+
+  it.each([
+    "call_price_micros",
+    "input_price_micros",
+    "cached_input_price_micros",
+    "output_price_micros",
+  ])("refuses an event without %s, or with a negative one", async (column) => {
+    const tenantId = await addTenant();
+    const periodId = await insert("usage_periods", period(tenantId));
+    const { [column]: _, ...withoutPrice }: Record<string, unknown> = event(tenantId, periodId);
+
+    await expect(insert("usage_events", withoutPrice)).rejects.toMatchObject({
+      code: "23502", // a missing value
+      column,
+    });
+    await expect(
+      insert("usage_events", event(tenantId, periodId, { [column]: -1 })),
+    ).rejects.toMatchObject({ constraint: `usage_events_${column}_check` });
+  });
 
   it("refuses an event in another tenant's period", async () => {
     const tenantId = await addTenant();
