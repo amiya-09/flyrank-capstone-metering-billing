@@ -2,7 +2,7 @@ import type { Pool, PoolClient } from "pg";
 import type { PricedUsage } from "../logic/cost.js";
 import type { Usage } from "../logic/limits.js";
 import type { ClosedPeriod, OpenPeriod, Period } from "../logic/periods.js";
-import type { Plan, PlanId } from "../logic/plans.js";
+import type { PlanId } from "../logic/plans.js";
 import type {
   Answer,
   NewUsageEvent,
@@ -10,6 +10,7 @@ import type {
   TenantUsage,
   UsageStore,
 } from "../logic/usage.js";
+import { findPlan } from "./postgres-plans.js";
 import { runQuery } from "./query.js";
 import { inTransaction } from "./transaction.js";
 
@@ -53,15 +54,8 @@ class PostgresTenantUsage implements TenantUsage {
     return rows[0]!.status;
   }
 
-  async findPlan(id: PlanId) {
-    const rows = await runQuery<Plan>(
-      this.client,
-      `SELECT id, call_limit AS "callLimit", token_limit AS "tokenLimit",
-         monthly_price_micros AS "monthlyPriceMicros"
-       FROM plans WHERE id = $1`,
-      [id],
-    );
-    return rows[0]!;
+  findPlan(id: PlanId) {
+    return findPlan(this.client, id);
   }
 
   async findOpenPeriod() {

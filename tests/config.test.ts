@@ -8,6 +8,8 @@ describe("loadConfig", () => {
     expect(loadConfig({ PORT: "4000", DATABASE_URL })).toEqual({
       port: 4000,
       databaseUrl: DATABASE_URL,
+      stripeSecretKey: undefined,
+      publicUrl: "http://localhost:4000",
     });
   });
 
@@ -28,5 +30,30 @@ describe("loadConfig", () => {
 
     expect(load).toThrow("DATABASE_URL must start with postgres://");
     expect(load).not.toThrow("s3cret");
+  });
+
+  it.each(["sk_test_abc", "rk_test_abc"])("accepts the test key %s", (STRIPE_SECRET_KEY) => {
+    expect(loadConfig({ DATABASE_URL, STRIPE_SECRET_KEY }).stripeSecretKey).toBe(STRIPE_SECRET_KEY);
+  });
+
+  it("starts without a Stripe key, also when Docker passes it on as an empty text", () => {
+    expect(loadConfig({ DATABASE_URL, STRIPE_SECRET_KEY: "" }).stripeSecretKey).toBeUndefined();
+  });
+
+  it.each(["sk_live_s3cret", "rk_live_s3cret", "pk_test_s3cret", "s3cret"])(
+    "refuses the Stripe key %s, and doesn't repeat it in the error",
+    (STRIPE_SECRET_KEY) => {
+      const load = () => loadConfig({ DATABASE_URL, STRIPE_SECRET_KEY });
+
+      expect(load).toThrow("STRIPE_SECRET_KEY must be a test key");
+      expect(load).not.toThrow("s3cret");
+    },
+  );
+
+  it("reads the public address, without a slash at the end", () => {
+    const load = (PUBLIC_URL: string) => loadConfig({ DATABASE_URL, PUBLIC_URL }).publicUrl;
+
+    expect(load("https://billing.example.com/")).toBe("https://billing.example.com");
+    expect(() => load("billing.example.com")).toThrow("PUBLIC_URL must start with http");
   });
 });

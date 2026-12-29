@@ -16,6 +16,21 @@ export class PaymentFailedError extends Error {
   override name = "PaymentFailedError";
 }
 
+/** The customer already pays for Pro, so a second payment page would charge them twice. */
+export class AlreadySubscribedError extends Error {
+  override name = "AlreadySubscribedError";
+}
+
+/** Stripe gave no answer, or was too busy. It is safe to ask again. */
+export class PaymentsUnavailableError extends Error {
+  override name = "PaymentsUnavailableError";
+}
+
+/** This app was started without a Stripe key. */
+export class PaymentsNotSetUpError extends Error {
+  override name = "PaymentsNotSetUpError";
+}
+
 /** The request would go over a limit of the plan. Nothing was saved, so its key is still free. */
 export class QuotaExceededError extends Error {
   override name = "QuotaExceededError";

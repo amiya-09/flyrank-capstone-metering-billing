@@ -42,3 +42,10 @@ I built this project with an AI assistant. This is where it helped, where it was
 - **Where AI helped:** it noticed that my design would hide a month's cost at the moment it becomes final, and suggested a list of earlier periods. I agreed, because a customer needs that figure most after the month is over. It wrote the tests first, then the code, and broke 16 parts on purpose to see that a test fails each time.
 - **Where it was wrong:** two of the 16 breaks went unnoticed. In the test for many checks at once, the first check was done before the others had even connected to the database, so a missing lock made no difference. Now the test opens all the connections first. The other break was a second guard that keeps customers apart, which had no test of its own.
 - **What changed in older code:** the cost calculation took one set of prices. It now takes several, because one month can have requests at different prices.
+
+## Piece 8: Stripe Checkout
+
+- **Where AI helped:** it pointed out that a customer could pay twice, because my database still says Free until the webhook arrives. I chose to ask Stripe first, because asking twice must not charge twice. It wrote the tests first, then the code, tried it against Stripe's real test mode, and broke 20 parts on purpose to see that a test fails each time.
+- **Where it was wrong:** it used a setting for card payments that this version of Stripe's library no longer has. All the tests passed, because my stand-in for Stripe accepts anything. The type check caught it. A stand-in only proves what I send, not that Stripe accepts it, so I also ran it against the real test mode.
+- **What the first version missed:** when a page was still open, it returned that page without asking about a subscription. A subscription made by hand in Stripe would have gone unnoticed. Now it always asks. Two of the 20 breaks also went unnoticed at first. One needed a test, and the other showed that a setting did nothing useful, so I removed it.
+- **What changed in older code:** looking up a plan is now shared between usage and checkout.
