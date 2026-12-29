@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { costMicros } from "../src/logic/cost.js";
+import { costMicros, totalCostMicros } from "../src/logic/cost.js";
 import { PRICES } from "../src/logic/prices.js";
 
 /**
@@ -91,5 +91,44 @@ describe("rounding", () => {
 
     // 0.3 + 0.3 = 0.6. Rounded one by one, both would be 0.
     expect(cost({ inputTokens: 1, cachedInputTokens: 1 }, prices)).toBe(1);
+  });
+});
+
+describe("totalCostMicros", () => {
+  const request = {
+    calls: 1,
+    inputTokens: 1_000,
+    cachedInputTokens: 2_000,
+    outputTokens: 500,
+    reasoningTokens: 300,
+  };
+
+  it("is 0 when nothing was used", () => {
+    expect(totalCostMicros([])).toBe(0);
+  });
+
+  it("prices each part with its own prices", () => {
+    const later = { ...PRICES, outputPriceMicros: 20_000_000 };
+
+    // The same request costs 12,000 before the change, and 8,000 more after it.
+    expect(
+      totalCostMicros([
+        { ...request, prices: PRICES },
+        { ...request, prices: later },
+      ]),
+    ).toBe(32_000);
+  });
+
+  it("rounds once at the end, and not for each part", () => {
+    const later = { ...PRICES, outputPriceMicros: 20_000_000 };
+    const cachedToken = { ...NOTHING, cachedInputTokens: 1 };
+
+    // Half a micro-dollar twice. Rounded one by one, they would cost 2.
+    expect(
+      totalCostMicros([
+        { ...cachedToken, prices: PRICES },
+        { ...cachedToken, prices: later },
+      ]),
+    ).toBe(1);
   });
 });

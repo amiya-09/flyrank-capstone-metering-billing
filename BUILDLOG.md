@@ -36,3 +36,9 @@ I built this project with an AI assistant. This is where it helped, where it was
 - **What I changed:** it recommended one price list for all usage, old and new. I chose to save the prices with every event, so that old usage keeps its cost and I can always show how it was worked out.
 - **Where it was wrong:** one of the 13 breaks went unnoticed. Rounding everything up passed all the tests, because today's prices only ever leave exactly half a micro-dollar, and a half goes up anyway. There is now a test with a price that leaves less than half.
 - **What changed for older tests:** the ones that save events directly now have to send prices, because the database refuses an event without them.
+
+## Piece 7: monthly usage and cost
+
+- **Where AI helped:** it noticed that my design would hide a month's cost at the moment it becomes final, and suggested a list of earlier periods. I agreed, because a customer needs that figure most after the month is over. It wrote the tests first, then the code, and broke 16 parts on purpose to see that a test fails each time.
+- **Where it was wrong:** two of the 16 breaks went unnoticed. In the test for many checks at once, the first check was done before the others had even connected to the database, so a missing lock made no difference. Now the test opens all the connections first. The other break was a second guard that keeps customers apart, which had no test of its own.
+- **What changed in older code:** the cost calculation took one set of prices. It now takes several, because one month can have requests at different prices.

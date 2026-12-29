@@ -78,6 +78,10 @@ The four counts don't overlap, so this request uses 3,800 tokens of the allowanc
 
 Returns the plan, its status, the period dates, used, limit and remaining for calls and tokens, and the usage cost so far. The $29 plan price is not part of that cost.
 
+`earlierPeriods` lists the last 12 periods before this one, with the newest first. Each has its plan, dates, usage and cost. A month's cost is only final once the month is over, so a customer must still be able to see it then. After an upgrade, the Free usage from before it is in this list. A period in which nothing was used is left out.
+
+It also answers at the limit and after a failed payment, because that is when a customer most needs to look. It uses the same lock as a billable request, because the first check of a month opens the new period.
+
 ### `POST /checkout`
 
 Creates a Stripe Checkout page for Pro and returns its URL. It changes nothing in the plan. A tenant that already has a Pro subscription gets `409`.

@@ -1,8 +1,14 @@
 import { createHash, randomUUID } from "node:crypto";
-import { costMicros } from "./cost.js";
+import { costMicros, type PricedUsage } from "./cost.js";
 import { IdempotencyKeyReusedError, PaymentFailedError, QuotaExceededError } from "./errors.js";
 import { findReachedLimit, neverFits, type Usage } from "./limits.js";
-import { calendarMonth, isOver, type OpenPeriod, type Period } from "./periods.js";
+import {
+  calendarMonth,
+  isOver,
+  type ClosedPeriod,
+  type OpenPeriod,
+  type Period,
+} from "./periods.js";
 import type { Plan, PlanId } from "./plans.js";
 import type { Prices } from "./prices.js";
 
@@ -64,6 +70,10 @@ export interface TenantUsage {
   closePeriod(id: string, closedAt: Date): Promise<void>;
   /** Adds up everything recorded in one period. */
   usedIn(periodId: string): Promise<Usage>;
+  /** The last closed periods in which anything was used, with the newest first. */
+  findEarlierPeriods(limit: number): Promise<ClosedPeriod[]>;
+  /** Adds up each period, with one part for each set of prices. An empty period is left out. */
+  pricedUsageIn(periodIds: string[]): Promise<Map<string, PricedUsage[]>>;
   /** Returns the answer as it was saved. */
   saveEvent(event: NewUsageEvent): Promise<Answer>;
 }
@@ -131,7 +141,7 @@ export function hashRequest(tokens: TokenCounts): string {
 }
 
 /** What counts towards the token limit. The cost is not based on it, because prices differ by type. */
-function totalTokens(tokens: TokenCounts): number {
+export function totalTokens(tokens: TokenCounts): number {
   return (
     tokens.inputTokens + tokens.cachedInputTokens + tokens.outputTokens + tokens.reasoningTokens
   );
@@ -164,7 +174,8 @@ function secondsUntil(time: Date, now: Date): number {
   return Math.ceil((time.getTime() - now.getTime()) / 1_000);
 }
 
-async function currentPeriod(usage: TenantUsage, now: Date): Promise<OpenPeriod> {
+/** The period that counts now. The first request or usage check of a month opens it. */
+export async function currentPeriod(usage: TenantUsage, now: Date): Promise<OpenPeriod> {
   const open = await usage.findOpenPeriod();
   if (open && !isOver(open, now)) {
     return open;

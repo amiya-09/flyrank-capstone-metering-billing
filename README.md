@@ -2,7 +2,7 @@
 
 A backend service for a company that sells software by subscription. For each customer it answers three questions: how much have they used, what does it cost, and have they reached their limit?
 
-**Where it stands:** I am building this in small pieces. The app, the demo customers, the API keys, the metering, the limits and the pricing work. `GET /usage` and Stripe come next. The full plan is in [docs/DESIGN.md](docs/DESIGN.md).
+**Where it stands:** I am building this in small pieces. The app, the demo customers, the API keys, the metering, the limits, the pricing and the monthly totals work. Stripe comes next. The full plan is in [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Run it
 
@@ -78,6 +78,30 @@ The answer to `POST /generate` ends with the cost, in micro-dollars. 1 dollar is
 
 The prices are made up, and they live in `src/logic/prices.ts`. Each event is saved with the prices of that moment. If I change one, it counts for new requests only, and old usage keeps its cost.
 
+## See usage and cost for the month
+
+```
+curl http://localhost:3000/usage -H "Authorization: Bearer <api key>"
+```
+
+After three requests like the one above, each with its own key, a Free customer gets this:
+
+```
+{
+  "plan": "free",
+  "status": "active",
+  "period": { "startsAt": "2026-12-01T00:00:00.000Z", "endsAt": "2027-01-01T00:00:00.000Z" },
+  "apiCalls": { "used": 3, "limit": 1000, "remaining": 997 },
+  "tokens": { "used": 11400, "limit": 100000, "remaining": 88600 },
+  "costMicros": 36000,
+  "earlierPeriods": []
+}
+```
+
+On Free, a period is the calendar month in UTC. When a new month starts, the numbers go back to 0 and the old month moves to `earlierPeriods`, with its usage and its cost. The list shows the last 12 periods in which anything was used.
+
+`costMicros` is the cost of the usage. The price of the plan is not part of it. The total is rounded once, so it can be slightly less than the costs of the single requests added together.
+
 ## Run the tests
 
 ```
@@ -102,7 +126,7 @@ The tables are in `migrations`, as numbered SQL files. At startup the app runs t
 
 ## Known limits
 
-- There is no monthly total yet. Each answer shows only the cost of its own request.
+- `GET /usage` shows the last 12 earlier periods. Older ones stay in the database, but no address shows them.
 - A price change needs a new version of the app, because the prices are in the code.
 - Nobody can upgrade to Pro yet, although the message at the limit suggests it.
 - There is no way to sign up. The only customers are the two from the demo data.
