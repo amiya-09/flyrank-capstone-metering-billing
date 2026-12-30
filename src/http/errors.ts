@@ -1,8 +1,11 @@
 import type { ErrorRequestHandler, RequestHandler, Response } from "express";
 import {
+  AlreadySubscribedError,
   DatabaseUnavailableError,
   IdempotencyKeyReusedError,
   PaymentFailedError,
+  PaymentsNotSetUpError,
+  PaymentsUnavailableError,
   QuotaExceededError,
 } from "../logic/errors.js";
 import { quotaMessage } from "./quota-message.js";
@@ -84,6 +87,34 @@ export const errorHandler: ErrorRequestHandler = (error, _req, res, next) => {
       res.set("Retry-After", String(error.reset.inSeconds));
     }
     sendError(res, 429, "quota_exceeded", quotaMessage(error));
+    return;
+  }
+  if (error instanceof AlreadySubscribedError) {
+    sendError(
+      res,
+      409,
+      "already_subscribed",
+      "You already have a Pro subscription, so there is nothing to pay.",
+    );
+    return;
+  }
+  if (error instanceof PaymentsNotSetUpError) {
+    sendError(
+      res,
+      503,
+      "payments_not_set_up",
+      "Payments are not set up on this server, so upgrading is not possible.",
+    );
+    return;
+  }
+  if (error instanceof PaymentsUnavailableError) {
+    console.error("Stripe can't be reached:", error.message);
+    sendError(
+      res,
+      503,
+      "payments_unavailable",
+      "Stripe can't be reached, so there is no payment page. Please try again shortly.",
+    );
     return;
   }
   if (error instanceof DatabaseUnavailableError) {

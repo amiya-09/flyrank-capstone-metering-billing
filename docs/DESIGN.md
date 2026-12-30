@@ -84,7 +84,15 @@ It also answers at the limit and after a failed payment, because that is when a 
 
 ### `POST /checkout`
 
-Creates a Stripe Checkout page for Pro and returns its URL. It changes nothing in the plan. A tenant that already has a Pro subscription gets `409`.
+Returns the URL of a Stripe Checkout page where the customer pays for Pro, as `{ "url": "https://checkout.stripe.com/..." }`. It needs no body. It changes nothing in the plan.
+
+A customer who already has a subscription gets `409`. A customer who asks again while their page is still open gets the same page. The section on idempotency says how.
+
+The $29 comes from the `plans` table, so there is nothing to set up by hand in Stripe. Only cards are accepted, because they are paid at once.
+
+### `GET /checkout/success`
+
+The page Stripe sends the browser to after a payment. It needs no key, because a browser has none. Anyone can open it, so it proves nothing and changes nothing.
 
 ### `POST /webhooks/stripe`
 
@@ -111,7 +119,7 @@ Every error has the same shape, with a code for programs and a message for peopl
 | `409` | The same idempotency key with a different request, or a second Pro subscription |
 | `429` | This request would go over the call or token limit. Sent with `Retry-After` when I know the reset date and waiting helps |
 | `500` | A bug on my side. The details go to the log and not to the caller |
-| `503` | The database or Stripe can't be reached. It is safe to send the request again with the same key |
+| `503` | The database or Stripe can't be reached, or no Stripe key is set. It is safe to send the request again, for `/generate` with the same key |
 
 A request is allowed or refused as a whole. With 98,000 of 100,000 tokens used, a request for 3,800 gets a `429`, and a request for 2,000 still fits.
 
@@ -138,6 +146,23 @@ Keys never expire. The key is saved on the event, which I keep anyway, so even a
 A refused request saves nothing and doesn't use up its key. The customer can send it again after upgrading. If the server crashes halfway, the transaction is undone and the retry starts clean.
 
 The lock keeps the limit exact. The unique rule on the key is a second guard: even if my code had a bug, the database would refuse the duplicate.
+
+### Checkout
+
+A customer can double-click, or pay and ask again before the webhook arrives. My database says Free in both cases, so it can't stop a second payment. I ask Stripe instead:
+
+1. My database says Pro: `409`, without asking Stripe.
+2. No Stripe customer yet: make one and save its ID, before anyone can pay. The webhook needs it to find the tenant.
+3. Look up the customer's last Checkout page.
+4. Ask whether the customer has a subscription. If one is running, or could still start: `409`.
+5. The last page is still open: return it.
+6. Otherwise make a new page. It expires after 24 hours.
+
+**The order of 3 and 4 matters.** If the page is paid between the two, step 4 finds the subscription. The other way round, I could see no subscription and then a page that is no longer open, and make a second one.
+
+**Two requests at once** see the same last page. The idempotency key I send to Stripe is built from the customer and that last page, so Stripe gives both the same new page. I don't lock the tenant for this, because the lock would also stop their billable requests while I wait for Stripe.
+
+Two first requests at once can each make a Stripe customer. Only the first one saved is kept and used. The other stays empty in Stripe and can never be charged.
 
 ### Stripe webhooks
 
@@ -190,4 +215,6 @@ I also leave out user logins, a dashboard and a page to update a failed card.
 - The first Free period after Pro ends can be short, and it still gets the full 1,000 calls.
 - Stripe can move a subscription to its new dates about an hour before it tries to collect the renewal payment. The new allowance is open in that gap. If the payment then fails, the next request gets `402`.
 - Requests from one tenant wait for each other, and each one that waits holds one of the app's ten database connections. A very large burst from one tenant can therefore slow down the others.
+- If Stripe answers with an error of its own while it makes a Checkout page, it repeats that answer for the same idempotency key, for at least 24 hours. That customer would then get a `503` for that long. I accept that, because a new key could mean two pages.
+- The saved Stripe customer belongs to one Stripe account. After a switch to a key from another account, the database has to be reset.
 - The worker handles one event at a time. That is enough here, but a large service would need more.

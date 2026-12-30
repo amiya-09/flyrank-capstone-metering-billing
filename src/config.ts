@@ -1,13 +1,20 @@
 export interface Config {
   port: number;
   databaseUrl: string;
+  /** Without it the app still runs, but nobody can upgrade. */
+  stripeSecretKey: string | undefined;
+  /** Where a customer's browser reaches this app. Stripe sends them back there after paying. */
+  publicUrl: string;
 }
 
 /** Reads the settings once, at startup, so a missing one stops the app right away. */
 export function loadConfig(env: NodeJS.ProcessEnv): Config {
+  const port = readPort(env.PORT ?? "3000");
   return {
-    port: readPort(env.PORT ?? "3000"),
+    port,
     databaseUrl: readDatabaseUrl(env.DATABASE_URL),
+    stripeSecretKey: readStripeKey(env.STRIPE_SECRET_KEY),
+    publicUrl: readPublicUrl(env.PUBLIC_URL || `http://localhost:${port}`),
   };
 }
 
@@ -28,4 +35,24 @@ function readDatabaseUrl(value: string | undefined): string {
     throw new Error("DATABASE_URL must start with postgres://");
   }
   return value;
+}
+
+/** Only test keys get in, so this app can never move real money. */
+function readStripeKey(value: string | undefined): string | undefined {
+  // Docker Compose passes a key that isn't set as an empty text.
+  if (!value) {
+    return undefined;
+  }
+  // The value is a secret, or a live key by mistake, so it must never be part of the message.
+  if (!/^(sk|rk)_test_/.test(value)) {
+    throw new Error("STRIPE_SECRET_KEY must be a test key, which starts with sk_test_ or rk_test_.");
+  }
+  return value;
+}
+
+function readPublicUrl(value: string): string {
+  if (!/^https?:\/\//.test(value)) {
+    throw new Error(`PUBLIC_URL must start with http:// or https://, but it is "${value}".`);
+  }
+  return value.replace(/\/+$/, "");
 }

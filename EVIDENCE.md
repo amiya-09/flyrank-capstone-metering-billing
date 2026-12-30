@@ -257,6 +257,82 @@ $ docker compose run --rm --build test
 - [ ] Subscription checkout works end to end in Stripe test mode.
 - [ ] Webhooks verify signatures, ignore duplicate events, and update the tenant's plan and status.
 
+### A payment page for Pro (piece 8)
+
+The boxes above stay open until the webhook works too. This is the first half. I started the app with a Stripe test key and asked for a payment page twice:
+
+```
+$ curl -s -w ' [%{http_code}]\n' -X POST localhost:3000/checkout -H "Authorization: Bearer $KEY"
+{"url":"https://checkout.stripe.com/g/pay/cs_test_a0GzeV0P87XljQajm57IZ7XZI..."} [200]
+
+$ (the same command again)
+{"url":"https://checkout.stripe.com/g/pay/cs_test_a0GzeV0P87XljQajm57IZ7XZI..."} [200]
+```
+
+It is the same page. Ten requests at the same moment also all got this one. This is what Stripe says about it, with the price in cents:
+
+```
+open subscription 2900 usd livemode=False ['card'] Pro plan, every month
+```
+
+### Nobody can pay twice (piece 8)
+
+I opened a payment page for Blue Kettle Studio in my browser and paid with the test card `4242 4242 4242 4242`. This is what Stripe says about the page and its subscription, with the price in cents:
+
+```
+page: complete, paid, 2900 usd, livemode=False
+subscription: active
+```
+
+Then I asked for a payment page again with the same key. My database still says Free, because no webhook has arrived, but Stripe knows better:
+
+```
+$ curl -s -w ' [%{http_code}]\n' -X POST localhost:3000/checkout -H "Authorization: Bearer $KEY"
+{"error":{"code":"already_subscribed","message":"You already have a Pro subscription, so there is nothing to pay."}} [409]
+
+$ curl -s localhost:3000/usage -H "Authorization: Bearer $KEY"
+{"plan":"free","status":"active",...
+```
+
+### The app works without Stripe, and refuses a live key (piece 8)
+
+First without a key, then with a connection to Stripe that doesn't work, and then with a live key:
+
+```
+{"error":{"code":"payments_not_set_up","message":"Payments are not set up on this server, so upgrading is not possible."}} [503]
+
+{"error":{"code":"payments_unavailable","message":"Stripe can't be reached, so there is no payment page. Please try again shortly."}} [503]
+POST /generate at the same moment: [200]
+
+Error: STRIPE_SECRET_KEY must be a test key, which starts with sk_test_ or rk_test_.
+```
+
+### The tests that prove it (piece 8)
+
+```
+$ docker compose run --rm --build test
+ ✓ tests/usage-report.test.ts (17 tests)
+ ✓ tests/checkout.test.ts (20 tests)
+ ✓ tests/schema.test.ts (20 tests)
+ ✓ tests/generate.test.ts (40 tests)
+ ✓ tests/limits.test.ts (26 tests)
+ ✓ tests/usage.test.ts (15 tests)
+ ✓ tests/api-keys.test.ts (10 tests)
+ ✓ tests/get-usage.test.ts (7 tests)
+ ✓ tests/cost.test.ts (20 tests)
+ ✓ tests/migrate.test.ts (5 tests)
+ ✓ tests/stripe-payments.test.ts (27 tests)
+ ✓ tests/errors.test.ts (5 tests)
+ ✓ tests/config.test.ts (17 tests)
+ ✓ tests/demo-data.test.ts (6 tests)
+ ✓ tests/health.test.ts (4 tests)
+
+ Test Files  15 passed (15)
+      Tests  239 passed (239)
+```
+
+`tests/checkout.test.ts` checks what a customer gets, with a stand-in for Stripe: asking twice, 20 requests at once, a payment in the middle of a request, and Stripe being down. `tests/stripe-payments.test.ts` checks what I send to Stripe and how I read its answers.
+
 ## Data model, tests and documentation
 
 - [x] The database includes tenants, plans, subscriptions and usage events, and customer data is isolated per tenant.

@@ -7,3 +7,4 @@ endpoints:
   - GET /health
   - POST /generate
   - GET /usage
+  - POST /checkout
