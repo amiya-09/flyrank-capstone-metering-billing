@@ -3,6 +3,7 @@ import type { PricedUsage } from "../logic/cost.js";
 import type { Usage } from "../logic/limits.js";
 import type { ClosedPeriod } from "../logic/periods.js";
 import type { PlanId } from "../logic/plans.js";
+import type { NewAlert } from "../logic/usage-alerts.js";
 import type {
   Answer,
   NewUsageEvent,
@@ -137,6 +138,19 @@ class PostgresTenantUsage extends PostgresPeriods implements TenantUsage {
       ],
     );
     return rows[0]!.answer;
+  }
+
+  async saveAlerts(periodId: string, alerts: NewAlert[], now: Date) {
+    for (const { counted, threshold, used, limit } of alerts) {
+      await runQuery(
+        this.client,
+        `INSERT INTO usage_alerts (tenant_id, period_id, counted, threshold, used, usage_limit,
+           created_at, next_attempt_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
+         ON CONFLICT (period_id, counted, threshold) DO NOTHING`,
+        [this.tenantId, periodId, counted, threshold, used, limit, now],
+      );
+    }
   }
 }
 

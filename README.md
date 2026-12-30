@@ -2,7 +2,7 @@
 
 A backend service for a company that sells software by subscription. For each customer it answers three questions: how much have they used, what does it cost, and have they reached their limit?
 
-**Where it stands:** I am building this in small pieces. The app, the demo customers, the API keys, the metering, the limits, the pricing, the monthly totals, the Stripe payment page and the webhook that moves a paying customer to Pro work. The final checks come next. The full plan is in [docs/DESIGN.md](docs/DESIGN.md).
+**Where it stands:** I am building this in small pieces. The app, the demo customers, the API keys, the metering, the limits, the pricing, the monthly totals, the Stripe payment page, the webhook that moves a paying customer to Pro and the emails near a limit work. The nightly comparison with Stripe and the final checks come next. The full plan is in [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Run it
 
@@ -12,7 +12,7 @@ You need Docker, and nothing else.
 docker compose up --build
 ```
 
-This starts PostgreSQL, waits until it is ready, and then starts the app on http://localhost:3000. To check it, open a second terminal:
+This starts PostgreSQL and a test inbox for emails, waits until the database is ready, and then starts the app on http://localhost:3000. To check it, open a second terminal:
 
 ```
 curl http://localhost:3000/health
@@ -46,7 +46,7 @@ Run it a second time without changing anything. You get the same answer and an e
 
 Change a number but keep the key, and you get a `409`. A new request needs a new key.
 
-If port 3000 is already taken, copy `.env.example` to `.env` and change `PORT`. Everything has a default, except the two Stripe values for upgrading to Pro.
+If port 3000 is already taken, copy `.env.example` to `.env` and change `PORT`. The test inbox uses port 8025, and `MAIL_PORT` changes that. Everything has a default, except the two Stripe values for upgrading to Pro.
 
 To stop, press Ctrl+C. To also delete the database, run `docker compose down -v`.
 
@@ -61,6 +61,26 @@ Free allows 1,000 calls and 100,000 tokens a month. The quickest way to see a li
 A refused request saves nothing, so its key can be used again later. The `Retry-After` header says how many seconds are left until the limit resets.
 
 A `402` means something else: the last payment for Pro failed. Stripe tells the app about that through the webhook.
+
+## Get warned before the limit
+
+A customer gets an email when they have used 80% of their calls or tokens, and another one at 100%. After the steps above, open the test inbox at http://localhost:8025. Within about 5 seconds there is an email that says "You have used at least 80% of your AI tokens".
+
+To get the one for 100%, send a request that uses up exactly what is left. After the steps above that is 3,400 tokens:
+
+```
+curl -i -X POST http://localhost:3000/generate \
+  -H "Authorization: Bearer <api key>" \
+  -H "Idempotency-Key: last-one" \
+  -H "Content-Type: application/json" \
+  -d '{"inputTokens":3400,"cachedInputTokens":0,"outputTokens":0,"reasoningTokens":0}'
+```
+
+Each email is sent once per usage period, however many requests follow. If one request jumps over 80% straight to 100%, only the second email is sent. A refused request sends none, because it already gets a `429`.
+
+The inbox is [Mailpit](https://mailpit.axllent.org). It catches every email, so nothing leaves your computer. To send them to real people, set `SMTP_URL` and `MAIL_FROM` in `.env`.
+
+If the mail server is down, the app tries again on the same schedule as for Stripe's messages below. An alert is skipped if its period is over by then.
 
 ## What a request costs
 
@@ -177,12 +197,13 @@ Logic      src/logic    the rules. Knows nothing about Express or SQL
   |
 Data       src/data     PostgreSQL and Stripe
 
-Worker     src/worker.ts   runs the same logic outside of a request, for the messages from Stripe
+Workers    src/worker.ts   run the same logic outside of a request: one for the messages from Stripe,
+                           one for the usage alerts
 ```
 
-Only `src/data/stripe-payments.ts` talks to Stripe, and `src/data/stripe-webhooks.ts` checks its signatures. The tests use a stand-in, so they need no Stripe key.
+Only `src/data/stripe-payments.ts` talks to Stripe, and `src/data/stripe-webhooks.ts` checks its signatures. Only `src/data/smtp-mailer.ts` sends email. The tests use stand-ins, so they need no Stripe key and no mail server.
 
-`src/app.ts` connects the three layers, and `src/server.ts` starts the app and the worker.
+`src/app.ts` connects the three layers, and `src/server.ts` starts the app and the workers.
 
 The tables are in `migrations`, as numbered SQL files. At startup the app runs the files that the database hasn't seen yet. To change a table later, I add a new file and never edit an old one.
 
@@ -192,5 +213,8 @@ The tables are in `migrations`, as numbered SQL files. At startup the app runs t
 - A price change needs a new version of the app, because the prices are in the code.
 - Messages that Stripe sends while the Stripe CLI is not running don't reach the app. Start it before you pay.
 - The saved Stripe customer belongs to one Stripe account. If you switch to a key from another account, run `docker compose down -v` first.
-- There is no way to sign up. The only customers are the two from the demo data.
+- There is no way to sign up. The only customers are the two from the demo data, and their email addresses are made up.
+- A customer can't switch the usage alerts off or change the 80%.
+- In rare cases the same alert arrives twice, for example when the app is stopped just after sending it. I chose that over losing one.
+- The test inbox is empty again after a restart.
 - PostgreSQL has no port on your computer, so it can't clash with another database there. To look inside, run `docker compose exec db psql -U billing billing`.

@@ -6,6 +6,7 @@ import { buildApp } from "../src/app.js";
 import { PostgresStripeEvents } from "../src/data/postgres-stripe-events.js";
 import { StripeWebhooks } from "../src/data/stripe-webhooks.js";
 import { processNextEvent } from "../src/logic/stripe-events.js";
+import { reportStripeEvent } from "../src/worker-log.js";
 import { Worker } from "../src/worker.js";
 import { addCustomer } from "./customers.js";
 import { FakePayments } from "./fake-payments.js";
@@ -28,7 +29,12 @@ it("takes a customer from Free to Pro and back, through signed messages only", a
   const { pool } = database;
   const stripe = new FakePayments();
   const events = new PostgresStripeEvents(pool);
-  const worker = new Worker(() => processNextEvent(events, stripe, new Date()), 1_000_000);
+  const worker = new Worker({
+    lookingFor: "messages from Stripe",
+    handleNext: () => processNextEvent(events, stripe, new Date()),
+    report: reportStripeEvent,
+    breakMs: 1_000_000,
+  });
   const app = buildApp(pool, stripe, {
     reader: new StripeWebhooks(SECRET),
     wakeWorker: () => worker.wake(),

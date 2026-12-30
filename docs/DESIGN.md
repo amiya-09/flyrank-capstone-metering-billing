@@ -20,8 +20,9 @@ HTTP       routes, API key check, input checks, status codes
 Logic      metering, quota, pricing, periods, subscription sync
   |
 Data       SQL queries              Stripe gateway   the only code that calls Stripe
+                                    Mailer           the only code that sends email
 
-Worker     runs the same logic outside the request, for saved Stripe events
+Workers    run the same logic outside the request: one for saved Stripe events, one for usage alerts
 ```
 
 The logic layer knows nothing about Express, SQL or the Stripe library. It also gets the current time passed in, so I can test month ends without waiting for one.
@@ -32,12 +33,13 @@ IDs, `created_at` and similar columns are left out. All times are UTC. Money is 
 
 | Table | What it holds | Rules the database enforces |
 | --- | --- | --- |
-| `tenants` | Name, `stripe_customer_id` | One tenant per Stripe customer |
+| `tenants` | Name, `email`, `stripe_customer_id` | One tenant per Stripe customer. Everyone has an email address |
 | `api_keys` | `tenant_id`, `key_hash`, `revoked_at` | Hash is unique. The real key is never stored |
 | `plans` | `free` or `pro`, call limit, token limit, monthly price | Limits are above zero |
 | `subscriptions` | `tenant_id`, `plan_id`, `status`, `stripe_subscription_id`, period start and end from Stripe | One row per tenant. Free tenants have one too. Pro is only possible with a Stripe subscription |
 | `usage_periods` | `tenant_id`, `plan_id`, `starts_at`, `ends_at`, `closed_at` | Only one open period per tenant. The same period can't be created twice |
 | `usage_events` | `tenant_id`, `period_id`, `idempotency_key`, `request_hash`, four token counts, four prices, `response` | `(tenant_id, idempotency_key)` is unique. Counts and prices can't be negative. The period must belong to the same tenant |
+| `usage_alerts` | `tenant_id`, `period_id`, calls or tokens, 80 or 100, used and limit at that moment, `status`, `attempts`, `next_attempt_at`, `last_error` | The same alert can't be saved twice in one period. The period must belong to the same tenant |
 | `stripe_events` | Stripe's event ID, type, customer ID, `status`, `attempts`, `next_attempt_at`, `last_error` | Event ID is unique |
 
 One usage event is one billable request. It counts as one API call and also carries its tokens, so a request can never be half recorded.
@@ -200,6 +202,30 @@ Three days is also how long Stripe tries to deliver a live message. If the datab
 
 "Nothing" and "back to Free" are the same rule: a customer without a running subscription is on Free, and a customer who is already there keeps their period. So a message about an old subscription can't end the current one either.
 
+## Usage alerts
+
+A customer should hear about their limit before a request is refused. So they get an email at 80% and at 100% of their calls, and the same for their tokens.
+
+1. When a billable request is recorded, I check what is used now. If that is 80% or more, I save an alert in the same transaction as the usage. So there is never an alert for usage that wasn't recorded, and none is forgotten.
+2. A second worker sends the email. The request doesn't wait for it, and a mail server that is down can't make a billable request fail.
+3. If sending fails, the worker tries again with the same waits as for Stripe's messages.
+
+**Once per period.** The database refuses a second alert for the same period, the same kind of usage and the same percentage. A new month or a change of plan is a new period, so the alerts start fresh.
+
+**Only the highest one.** If one large request takes a customer from 70% to 100%, only the 100% alert is saved. Two emails at the same moment would say the same thing twice.
+
+**I look at the total, not at the step.** The rule is "the usage is at 80% or more and there is no alert yet", and not "this request crossed 80%". So a customer who was already at 85% before this feature existed gets the alert on their next request.
+
+**A refused request sends no alert.** It already gets a `429`. A customer who is stuck at 98% of their tokens, because every request is too large, has had the 80% alert and never gets the 100% one.
+
+**An alert that is too late is skipped.** If the email could not be sent before the period ended or the plan changed, it would be wrong by then.
+
+**An email can arrive twice, but it is never lost.** If the app stops after the mail server has taken the email and before I have saved that, the next try sends it again. No database transaction can include a mail server, so I had to choose, and a second copy does less harm than none. Both copies have the same `Message-ID`.
+
+**Two copies of the app** can send at the same time. Each one locks the alert it works on, and the other one skips a locked alert and takes the next.
+
+**How it reaches the customer.** It is a real email over SMTP. In Docker, a test inbox called Mailpit catches all of them, so nothing leaves the computer. I also looked at a signed message to the customer's own server, which is the most work, and at a list in `GET /usage`, which notifies nobody.
+
 ## Cost
 
 Prices live in one config file and are pinned by tests. Token prices are per million tokens, because one cached token costs half a micro-dollar.
@@ -232,6 +258,8 @@ I also leave out user logins, a dashboard and a page to update a failed card.
 - If Stripe answers with an error of its own while it makes a Checkout page, it repeats that answer for the same idempotency key, for at least 24 hours. That customer would then get a `503` for that long. I accept that, because a new key could mean two pages.
 - The saved Stripe customer belongs to one Stripe account. After a switch to a key from another account, the database has to be reset.
 - An event that was given up stays in the table as failed, and nobody tries it again by itself. The README shows how to start it again by hand.
-- While the worker waits for Stripe, it holds one of the app's ten database connections.
+- While a worker waits for Stripe or for the mail server, it holds one of the app's ten database connections.
+- Every tenant has one email address, and there is no way to change it or to switch the alerts off.
+- A customer who moves to Pro just before an alert is sent can still get the one for Free.
 - If someone makes a second subscription for the same customer by hand in Stripe, I stay with the first one until it ends. The customer pays for both.
-- The worker handles one event at a time. That is enough here, but a large service would need more.
+- The worker for Stripe handles one event at a time. That is enough here, but a large service would need more.

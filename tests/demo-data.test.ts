@@ -61,6 +61,19 @@ describe("addDemoData", () => {
     }
   });
 
+  it("gives each customer an email address, also when they were added before there were any", async () => {
+    await addDemoData(pool);
+    await pool.query("UPDATE tenants SET email = 'unknown-' || id || '@customer.example'");
+
+    await addDemoData(pool);
+
+    const { rows } = await pool.query("SELECT email FROM tenants ORDER BY email");
+    expect(rows).toEqual([
+      { email: "billing@blue-kettle-studio.example" },
+      { email: "billing@northwind-books.example" },
+    ]);
+  });
+
   it("does not save the real keys anywhere", async () => {
     const [customer] = await addDemoData(pool);
 
