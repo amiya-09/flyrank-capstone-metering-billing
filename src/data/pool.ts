@@ -15,5 +15,11 @@ export function createPool(databaseUrl: string): pg.Pool {
     console.error("Lost an unused database connection:", error.message);
   });
 
+  // The same goes for a connection that is in use but idle, for example while a transaction waits for
+  // Stripe or the mail server. Nothing to log here: the next query on it fails and says why.
+  pool.on("connect", (client) => {
+    client.on("error", () => {});
+  });
+
   return pool;
 }
