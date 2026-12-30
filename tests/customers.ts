@@ -51,7 +51,7 @@ export async function openPeriod(
   return rows[0]!.id;
 }
 
-/** Moves a Free customer to Pro, the way the Stripe webhook will: a new period that starts at 0. */
+/** Moves a Free customer to Pro, the way a message from Stripe does: a new period that starts at 0. */
 export async function upgradeToPro(
   pool: Pool,
   tenantId: string,

@@ -9,6 +9,7 @@ describe("loadConfig", () => {
       port: 4000,
       databaseUrl: DATABASE_URL,
       stripeSecretKey: undefined,
+      stripeWebhookSecret: undefined,
       publicUrl: "http://localhost:4000",
     });
   });
@@ -49,6 +50,22 @@ describe("loadConfig", () => {
       expect(load).not.toThrow("s3cret");
     },
   );
+
+  it("reads the webhook secret, and starts without one", () => {
+    const load = (STRIPE_WEBHOOK_SECRET?: string) =>
+      loadConfig({ DATABASE_URL, STRIPE_WEBHOOK_SECRET }).stripeWebhookSecret;
+
+    expect(load("whsec_abc")).toBe("whsec_abc");
+    expect(load("")).toBeUndefined();
+    expect(load()).toBeUndefined();
+  });
+
+  it("refuses something else in place of the webhook secret, and doesn't repeat it", () => {
+    const load = () => loadConfig({ DATABASE_URL, STRIPE_WEBHOOK_SECRET: "sk_test_s3cret" });
+
+    expect(load).toThrow("STRIPE_WEBHOOK_SECRET must start with whsec_");
+    expect(load).not.toThrow("s3cret");
+  });
 
   it("reads the public address, without a slash at the end", () => {
     const load = (PUBLIC_URL: string) => loadConfig({ DATABASE_URL, PUBLIC_URL }).publicUrl;

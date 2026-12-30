@@ -24,6 +24,7 @@ services:
       PORT: "3000"
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:${PORT:-3000}}
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
       DATABASE_URL: postgres://billing:${POSTGRES_PASSWORD:-local-only-password}@db:5432/billing
     ports:
       - "127.0.0.1:${PORT:-3000}:3000"
@@ -47,6 +48,22 @@ services:
       DATABASE_URL: postgres://billing:${POSTGRES_PASSWORD:-local-only-password}@db:5432/billing
     depends_on:
       db:
+        condition: service_healthy
+
+  # Stripe can't reach an app on your own computer. The Stripe CLI fetches the messages and passes
+  # them on. Starts only when asked for: docker compose --profile stripe up --build
+  stripe:
+    profiles: ["stripe"]
+    image: stripe/stripe-cli:v1.57.0
+    environment:
+      STRIPE_API_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_DEVICE_NAME: billing-engine
+    command:
+      - listen
+      - --events=checkout.session.completed,customer.subscription.updated,customer.subscription.deleted
+      - --forward-to=http://app:3000/webhooks/stripe
+    depends_on:
+      app:
         condition: service_healthy
 
   # Starts only when asked for: docker compose run --rm test

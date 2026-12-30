@@ -201,7 +201,11 @@ describe("Stripe", () => {
   });
 
   it("refuses the same Stripe event twice", async () => {
-    const stripeEvent = { id: "evt_1", type: "customer.subscription.updated" };
+    const stripeEvent = {
+      id: "evt_1",
+      type: "customer.subscription.updated",
+      stripe_customer_id: "cus_1",
+    };
     await insert("stripe_events", stripeEvent);
 
     await expect(insert("stripe_events", stripeEvent)).rejects.toMatchObject({

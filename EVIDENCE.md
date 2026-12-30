@@ -255,11 +255,11 @@ $ docker compose run --rm --build test
 ## Stripe integration
 
 - [ ] Subscription checkout works end to end in Stripe test mode.
-- [ ] Webhooks verify signatures, ignore duplicate events, and update the tenant's plan and status.
+- [x] Webhooks verify signatures, ignore duplicate events, and update the tenant's plan and status.
 
 ### A payment page for Pro (piece 8)
 
-The boxes above stay open until the webhook works too. This is the first half. I started the app with a Stripe test key and asked for a payment page twice:
+I started the app with a Stripe test key and asked for a payment page twice:
 
 ```
 $ curl -s -w ' [%{http_code}]\n' -X POST localhost:3000/checkout -H "Authorization: Bearer $KEY"
@@ -333,11 +333,106 @@ $ docker compose run --rm --build test
 
 `tests/checkout.test.ts` checks what a customer gets, with a stand-in for Stripe: asking twice, 20 requests at once, a payment in the middle of a request, and Stripe being down. `tests/stripe-payments.test.ts` checks what I send to Stripe and how I read its answers.
 
+### Stripe's messages change the plan (piece 9)
+
+This ran against Stripe's test mode. The subscription is the one I paid for in piece 8, and the message is the real `checkout.session.completed` that Stripe made for that payment. One part was done by hand: the message was fetched from Stripe, signed with the app's webhook secret and sent to the app, because Stripe can't reach the machine it ran on. The first box stays open until a payment goes all the way through the Stripe CLI.
+
+First the same message with a wrong signature, and then with the right one, while the app had no connection to Stripe. The message is saved, and the customer stays on Free:
+
+```
+{"error":{"code":"invalid_signature","message":"The signature is missing, wrong or too old, so this message was not accepted."}} [400]
+
+{"result":"saved"} [200]
+Stripe message evt_1UsFym0eIQ37cXvBt60FgmIj for customer cus_VtsYKO680NUX1M failed. Next try: 2026-12-30T16:17:58.144Z. Error: An error occurred with our connection to Stripe. Request was retried 1 times.
+Stripe message evt_1UsFym0eIQ37cXvBt60FgmIj for customer cus_VtsYKO680NUX1M failed. Next try: 2026-12-30T16:18:58.688Z. Error: An error occurred with our connection to Stripe. Request was retried 1 times.
+```
+
+Then I stopped the app and started it again with a connection. Nobody sent the message again. The third try worked, and the one Free call is in the list of earlier periods. This is `GET /usage`, without the tokens and the cost:
+
+```
+Stripe message evt_1UsFym0eIQ37cXvBt60FgmIj for customer cus_VtsYKO680NUX1M is done: checkout.session.completed
+
+{"plan": "pro", "status": "active", "period": {"startsAt": "2026-12-30T06:03:17.000Z", "endsAt": "2027-01-30T06:03:17.000Z"}, "apiCalls": {"used": 0, "limit": 10000, "remaining": 10000}}
+earlier: free, until 2026-12-30T16:19:01.790Z, 1 call
+```
+
+### A repeated or late message changes nothing (piece 9)
+
+Another customer moved to Pro with a test subscription and made 2 calls. Then the same message arrived again. The usage is still 2 and not 0:
+
+```
+{"result":"duplicate"} [200]
+{"plan": "pro", "status": "active", ..., "apiCalls": {"used": 2, "limit": 10000, "remaining": 9998}}
+```
+
+Then I updated the subscription and cancelled it, but sent the two messages in the wrong order. The older one still says `active`, and the customer stays on Free:
+
+```
+(the end)          {"plan": "free", "status": "active", "period": {"startsAt": "2026-12-30T16:19:03.612Z", "endsAt": "2027-01-01T00:00:00.000Z"}, "apiCalls": {"used": 0, "limit": 1000, "remaining": 1000}}
+(the older update) {"plan": "free", "status": "active", "period": {"startsAt": "2026-12-30T16:19:03.612Z", "endsAt": "2027-01-01T00:00:00.000Z"}, "apiCalls": {"used": 0, "limit": 1000, "remaining": 1000}}
+```
+
+### A renewal with a declined card (piece 9)
+
+Stripe has a test clock, so I didn't have to wait a month. I moved it forward by 31 days with a card that gets declined. A new period starts, and `POST /generate` gets a `402`. Then I paid the open invoice with a good card and sent the same request again, with the same key:
+
+```
+{"plan": "pro", "status": "past_due", "period": {"startsAt": "2027-01-30T16:19:54.000Z", "endsAt": "2027-02-28T16:19:54.000Z"}, "apiCalls": {"used": 0, "limit": 10000, "remaining": 10000}}
+{"error":{"code":"payment_failed","message":"The last payment for your Pro plan failed, so paid requests are on hold. Once the payment goes through, you can send this request again with the same key."}} [402]
+
+(after paying)
+{"usage":{"apiCalls":1,"inputTokens":1000,"totalTokens":3800,"outputTokens":500,"reasoningTokens":300,"cachedInputTokens":2000},"eventId":"44c783ce-d5be-4ff7-b507-4f537a88a00b","costMicros":12000} [200]
+```
+
+### The tests that prove it (piece 9)
+
+```
+$ docker compose run --rm --build test
+ ✓ tests/usage-report.test.ts (17 tests)
+ ✓ tests/stripe-events.test.ts (29 tests)
+ ✓ tests/generate.test.ts (40 tests)
+ ✓ tests/limits.test.ts (26 tests)
+ ✓ tests/checkout.test.ts (20 tests)
+ ✓ tests/schema.test.ts (20 tests)
+ ✓ tests/usage.test.ts (15 tests)
+ ✓ tests/stripe-payments.test.ts (30 tests)
+ ✓ tests/webhooks.test.ts (19 tests)
+ ✓ tests/api-keys.test.ts (10 tests)
+ ✓ tests/cost.test.ts (20 tests)
+ ✓ tests/get-usage.test.ts (7 tests)
+ ✓ tests/migrate.test.ts (5 tests)
+ ✓ tests/worker.test.ts (7 tests)
+ ✓ tests/config.test.ts (19 tests)
+ ✓ tests/errors.test.ts (5 tests)
+ ✓ tests/demo-data.test.ts (6 tests)
+ ✓ tests/upgrade.test.ts (1 test)
+ ✓ tests/health.test.ts (4 tests)
+
+ Test Files  19 passed (19)
+      Tests  300 passed (300)
+```
+
+- `tests/webhooks.test.ts` sends fake, changed, old and repeated messages.
+- `tests/stripe-events.test.ts` checks what each state at Stripe does to the plan and the usage, the waits between tries, and a crash at the very end.
+- `tests/upgrade.test.ts` goes from Free to Pro and back with all parts connected.
+
 ## Data model, tests and documentation
 
 - [x] The database includes tenants, plans, subscriptions and usage events, and customer data is isolated per tenant.
-- [ ] Tests cover duplicate usage, quota boundaries (at, just under, over), cost calculations, invalid webhooks and duplicate webhooks.
+- [x] Tests cover duplicate usage, quota boundaries (at, just under, over), cost calculations, invalid webhooks and duplicate webhooks.
 - [ ] README, architecture diagram and setup instructions, and the submission files are present.
+
+### Where each kind of test is (piece 9)
+
+All of them are in the run above, with 300 tests.
+
+| What the brief asks for | Where |
+| --- | --- |
+| Duplicate usage | `tests/usage.test.ts` and `tests/generate.test.ts` |
+| Quota at, just under and over the limit | `tests/limits.test.ts` |
+| Cost calculations | `tests/cost.test.ts` and `tests/usage-report.test.ts` |
+| Invalid webhooks | `tests/webhooks.test.ts`, seven kinds |
+| Duplicate webhooks | `tests/webhooks.test.ts` and `tests/stripe-events.test.ts` |
 
 ### The tables (piece 3)
 

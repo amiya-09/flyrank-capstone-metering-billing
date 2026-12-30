@@ -184,6 +184,52 @@ describe("hasSubscription", () => {
   });
 });
 
+describe("findRunningSubscriptions", () => {
+  // Stripe sends whole seconds, and keeps the dates on the item.
+  const items = (start: string, end: string) => ({
+    data: [
+      { current_period_start: Date.parse(start) / 1_000, current_period_end: Date.parse(end) / 1_000 },
+    ],
+  });
+  const december = items("2026-12-15T10:20:30Z", "2027-01-15T10:20:30Z");
+
+  it("reads the status and the dates of the paid period", async () => {
+    answer = list({ id: "sub_1", status: "active", items: december });
+
+    expect(await payments.findRunningSubscriptions("cus_1")).toEqual([
+      {
+        id: "sub_1",
+        status: "active",
+        period: {
+          startsAt: new Date("2026-12-15T10:20:30Z"),
+          endsAt: new Date("2027-01-15T10:20:30Z"),
+        },
+      },
+    ]);
+    expect(received).toMatchObject([
+      { method: "GET", path: "/v1/subscriptions", params: { customer: "cus_1" } },
+    ]);
+  });
+
+  it("includes those with a failed payment, and leaves out the ones that never started or ended", async () => {
+    answer = list(
+      ...["incomplete", "past_due", "canceled", "unpaid", "incomplete_expired", "active"].map(
+        (status, index) => ({ id: `sub_${index}`, status, items: december }),
+      ),
+    );
+
+    const running = await payments.findRunningSubscriptions("cus_1");
+
+    expect(running.map(({ status }) => status)).toEqual(["past_due", "unpaid", "active"]);
+  });
+
+  it("finds nothing when there never was one", async () => {
+    answer = list();
+
+    expect(await payments.findRunningSubscriptions("cus_1")).toEqual([]);
+  });
+});
+
 describe("errors", () => {
   it("says that Stripe is unavailable when the connection breaks", async () => {
     answer = "hang up";

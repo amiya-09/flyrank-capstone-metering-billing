@@ -7,7 +7,7 @@ import {
   isOver,
   type ClosedPeriod,
   type OpenPeriod,
-  type Period,
+  type PeriodStore,
 } from "./periods.js";
 import type { Plan, PlanId } from "./plans.js";
 import type { Prices } from "./prices.js";
@@ -61,13 +61,10 @@ export interface UsageStore {
 }
 
 /** The usage of one locked tenant. */
-export interface TenantUsage {
+export interface TenantUsage extends PeriodStore {
   findEvent(idempotencyKey: string): Promise<{ requestHash: string; answer: Answer } | undefined>;
   findSubscriptionStatus(): Promise<SubscriptionStatus>;
   findPlan(id: PlanId): Promise<Plan>;
-  findOpenPeriod(): Promise<OpenPeriod | undefined>;
-  openFreePeriod(period: Period): Promise<OpenPeriod>;
-  closePeriod(id: string, closedAt: Date): Promise<void>;
   /** Adds up everything recorded in one period. */
   usedIn(periodId: string): Promise<Usage>;
   /** The last closed periods in which anything was used, with the newest first. */
@@ -184,5 +181,5 @@ export async function currentPeriod(usage: TenantUsage, now: Date): Promise<Open
     await usage.closePeriod(open.id, open.endsAt);
   }
   // Pro periods are opened when Stripe confirms a payment, so this customer is on Free.
-  return usage.openFreePeriod(calendarMonth(now));
+  return usage.openPeriod("free", calendarMonth(now));
 }

@@ -3,6 +3,8 @@ export interface Config {
   databaseUrl: string;
   /** Without it the app still runs, but nobody can upgrade. */
   stripeSecretKey: string | undefined;
+  /** Without it the app can't tell Stripe's messages from fake ones, so nobody's plan changes. */
+  stripeWebhookSecret: string | undefined;
   /** Where a customer's browser reaches this app. Stripe sends them back there after paying. */
   publicUrl: string;
 }
@@ -14,6 +16,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     port,
     databaseUrl: readDatabaseUrl(env.DATABASE_URL),
     stripeSecretKey: readStripeKey(env.STRIPE_SECRET_KEY),
+    stripeWebhookSecret: readWebhookSecret(env.STRIPE_WEBHOOK_SECRET),
     publicUrl: readPublicUrl(env.PUBLIC_URL || `http://localhost:${port}`),
   };
 }
@@ -46,6 +49,17 @@ function readStripeKey(value: string | undefined): string | undefined {
   // The value is a secret, or a live key by mistake, so it must never be part of the message.
   if (!/^(sk|rk)_test_/.test(value)) {
     throw new Error("STRIPE_SECRET_KEY must be a test key, which starts with sk_test_ or rk_test_.");
+  }
+  return value;
+}
+
+function readWebhookSecret(value: string | undefined): string | undefined {
+  if (!value) {
+    return undefined;
+  }
+  // The value is a secret, so it must never be part of the message.
+  if (!value.startsWith("whsec_")) {
+    throw new Error("STRIPE_WEBHOOK_SECRET must start with whsec_. See .env.example.");
   }
   return value;
 }
