@@ -277,7 +277,14 @@ open subscription 2900 usd livemode=False ['card'] Pro plan, every month
 
 ### Nobody can pay twice (piece 8)
 
-I gave this customer a running subscription in Stripe's test mode and asked again. My database still says Free, because no webhook has arrived, but Stripe knows better:
+I opened a payment page for Blue Kettle Studio in my browser and paid with the test card `4242 4242 4242 4242`. This is what Stripe says about the page and its subscription, with the price in cents:
+
+```
+page: complete, paid, 2900 usd, livemode=False
+subscription: active
+```
+
+Then I asked for a payment page again with the same key. My database still says Free, because no webhook has arrived, but Stripe knows better:
 
 ```
 $ curl -s -w ' [%{http_code}]\n' -X POST localhost:3000/checkout -H "Authorization: Bearer $KEY"
