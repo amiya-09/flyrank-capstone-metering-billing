@@ -1,16 +1,6 @@
 import { DatabaseUnavailableError } from "./errors.js";
+import { afterFailure, type Failure, type NextStep } from "./retries.js";
 import { copySubscription, type Subscriptions, type TenantPlan } from "./subscription-sync.js";
-
-const SECOND = 1_000;
-const MINUTE = 60 * SECOND;
-const HOUR = 60 * MINUTE;
-
-/** The waits after the first tries. After that, it is one hour each time. */
-const FIRST_WAITS = [10 * SECOND, MINUTE, 5 * MINUTE, 15 * MINUTE];
-/** About 20 minutes after the message arrived. By then it is more than a hiccup. */
-const ALERT_AT_TRY = FIRST_WAITS.length + 1;
-/** One try an hour for 3 days, which is also how long Stripe tries to deliver a message. */
-const LAST_TRY = ALERT_AT_TRY + 72;
 
 /** A signed message from Stripe. It only tells me whose subscription I have to look up. */
 export interface StripeEvent {
@@ -49,15 +39,9 @@ export interface StripeEventJob {
   lockTenant(tenantId: string): Promise<TenantPlan>;
 }
 
-interface Failure {
-  tries: number;
-  error: string;
-}
-
 export type Outcome =
   | { result: "done" | "ignored"; event: StripeEvent }
-  | ({ result: "retry"; event: StripeEvent; nextTryAt: Date; alert: boolean } & Failure)
-  | ({ result: "failed"; event: StripeEvent; alert: true } & Failure);
+  | (NextStep & { event: StripeEvent });
 
 /**
  * Handles one saved message: asks Stripe how things are now, and copies that. If a step fails, the
@@ -98,13 +82,7 @@ async function saveFailure(
   error: unknown,
   now: Date,
 ): Promise<Outcome> {
-  const tries = failures + 1;
-  const failure = { tries, error: error instanceof Error ? error.message : String(error) };
-  if (tries >= LAST_TRY) {
-    await queue.saveFailure(event, failure, undefined);
-    return { result: "failed", event, alert: true, ...failure };
-  }
-  const nextTryAt = new Date(now.getTime() + (FIRST_WAITS[tries - 1] ?? HOUR));
-  await queue.saveFailure(event, failure, nextTryAt);
-  return { result: "retry", event, nextTryAt, alert: tries === ALERT_AT_TRY, ...failure };
+  const next = afterFailure(failures, error, now);
+  await queue.saveFailure(event, next, next.result === "retry" ? next.nextTryAt : undefined);
+  return { ...next, event };
 }

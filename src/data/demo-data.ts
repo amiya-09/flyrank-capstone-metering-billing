@@ -5,8 +5,12 @@ import { inTransaction } from "./transaction.js";
 
 // The IDs are fixed, so a second run finds the same customers and doesn't add them again.
 const CUSTOMERS = [
-  { id: "00000000-0000-4000-8000-000000000001", name: "Northwind Books" },
-  { id: "00000000-0000-4000-8000-000000000002", name: "Blue Kettle Studio" },
+  { id: "00000000-0000-4000-8000-000000000001", name: "Northwind Books", email: "billing@northwind-books.example" },
+  {
+    id: "00000000-0000-4000-8000-000000000002",
+    name: "Blue Kettle Studio",
+    email: "billing@blue-kettle-studio.example",
+  },
 ];
 
 export interface DemoCustomer {
@@ -22,8 +26,8 @@ export function addDemoData(pool: Pool): Promise<DemoCustomer[]> {
     await savePlans(client);
 
     const customers: DemoCustomer[] = [];
-    for (const { id, name } of CUSTOMERS) {
-      await addFreeCustomer(client, id, name);
+    for (const { id, name, email } of CUSTOMERS) {
+      await addFreeCustomer(client, id, name, email);
       customers.push({ name, apiKey: await replaceApiKeys(client, id) });
     }
     return customers;
@@ -44,11 +48,17 @@ async function savePlans(client: PoolClient): Promise<void> {
   }
 }
 
-async function addFreeCustomer(client: PoolClient, id: string, name: string): Promise<void> {
-  await client.query("INSERT INTO tenants (id, name) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING", [
-    id,
-    name,
-  ]);
+async function addFreeCustomer(
+  client: PoolClient,
+  id: string,
+  name: string,
+  email: string,
+): Promise<void> {
+  await client.query(
+    `INSERT INTO tenants (id, name, email) VALUES ($1, $2, $3)
+     ON CONFLICT (id) DO UPDATE SET email = excluded.email`,
+    [id, name, email],
+  );
   // DO NOTHING matters here: a customer who has upgraded through Stripe stays on Pro.
   await client.query(
     `INSERT INTO subscriptions (tenant_id, plan_id, status) VALUES ($1, 'free', 'active')

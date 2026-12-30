@@ -11,6 +11,8 @@ describe("loadConfig", () => {
       stripeSecretKey: undefined,
       stripeWebhookSecret: undefined,
       publicUrl: "http://localhost:4000",
+      smtpUrl: undefined,
+      mailFrom: "Usage Metering <billing@metering.example>",
     });
   });
 
@@ -65,6 +67,30 @@ describe("loadConfig", () => {
 
     expect(load).toThrow("STRIPE_WEBHOOK_SECRET must start with whsec_");
     expect(load).not.toThrow("s3cret");
+  });
+
+  it("reads the mail server, and starts without one", () => {
+    const load = (SMTP_URL?: string) => loadConfig({ DATABASE_URL, SMTP_URL }).smtpUrl;
+
+    expect(load("smtp://mail:1025")).toBe("smtp://mail:1025");
+    expect(load("smtps://user:s3cret@smtp.example.com")).toBe("smtps://user:s3cret@smtp.example.com");
+    expect(load("")).toBeUndefined();
+    expect(load()).toBeUndefined();
+  });
+
+  it("refuses something else in place of the mail server, and doesn't repeat it", () => {
+    const load = () => loadConfig({ DATABASE_URL, SMTP_URL: "https://user:s3cret@mail" });
+
+    expect(load).toThrow("SMTP_URL must start with smtp:// or smtps://");
+    expect(load).not.toThrow("s3cret");
+  });
+
+  it("reads the sender of the emails, and refuses one without an address", () => {
+    const load = (MAIL_FROM: string) => loadConfig({ DATABASE_URL, MAIL_FROM }).mailFrom;
+
+    expect(load("Me <me@example.com>")).toBe("Me <me@example.com>");
+    expect(load("me@example.com")).toBe("me@example.com");
+    expect(() => load("Me")).toThrow("MAIL_FROM must contain an email address");
   });
 
   it("reads the public address, without a slash at the end", () => {

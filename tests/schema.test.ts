@@ -27,7 +27,7 @@ async function insert(table: string, row: Record<string, unknown>): Promise<stri
   return rows[0].id;
 }
 
-const addTenant = (row = {}) => insert("tenants", { name: "Test customer", ...row });
+const addTenant = (row = {}) => insert("tenants", { name: "Test customer", email: "test@customer.example", ...row });
 
 const period = (tenantId: string, row = {}) => ({
   tenant_id: tenantId,
@@ -188,6 +188,48 @@ describe("api_keys", () => {
     await expect(
       insert("api_keys", { tenant_id: await addTenant(), key_hash: OTHER_HASH }),
     ).rejects.toMatchObject({ constraint: "api_keys_key_hash_key" });
+  });
+});
+
+describe("tenants", () => {
+  it.each(["", "nobody", "two@at@signs.example", "a@b.example\nBcc: other@customer.example"])(
+    "refuses %j as an email address",
+    async (email) => {
+      await expect(addTenant({ email })).rejects.toMatchObject({ constraint: "tenants_email_check" });
+    },
+  );
+});
+
+describe("usage_alerts", () => {
+  const alert = (tenantId: string, periodId: string, row = {}) => ({
+    tenant_id: tenantId,
+    period_id: periodId,
+    counted: "calls",
+    threshold: 80,
+    used: 800,
+    usage_limit: 1_000,
+    ...row,
+  });
+
+  it("refuses the same alert twice in one period, and allows the other three", async () => {
+    const tenantId = await addTenant();
+    const periodId = await insert("usage_periods", period(tenantId));
+    await insert("usage_alerts", alert(tenantId, periodId));
+    await insert("usage_alerts", alert(tenantId, periodId, { threshold: 100 }));
+    await insert("usage_alerts", alert(tenantId, periodId, { counted: "tokens" }));
+    await insert("usage_alerts", alert(tenantId, periodId, { counted: "tokens", threshold: 100 }));
+
+    await expect(insert("usage_alerts", alert(tenantId, periodId))).rejects.toMatchObject({
+      constraint: "usage_alerts_once_per_period",
+    });
+  });
+
+  it("refuses an alert about another tenant's period", async () => {
+    const otherPeriodId = await insert("usage_periods", period(await addTenant()));
+
+    await expect(
+      insert("usage_alerts", alert(await addTenant(), otherPeriodId)),
+    ).rejects.toMatchObject({ constraint: "usage_alerts_period_of_same_tenant" });
   });
 });
 

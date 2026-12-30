@@ -40,6 +40,6 @@ export function calendarMonth(now: Date): Period {
 }
 
 /** A Free period ends with the month. A Pro period stays open until Stripe confirms the renewal. */
-export function isOver(period: OpenPeriod, now: Date): boolean {
+export function isOver(period: Pick<OpenPeriod, "planId" | "endsAt">, now: Date): boolean {
   return period.planId === "free" && now >= period.endsAt;
 }

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { migrate } from "../src/data/migrate.js";
-import { addCustomer, openPeriod } from "./customers.js";
+import { openPeriod } from "./customers.js";
 import { createEmptyDatabase, type TestDatabase } from "./test-database.js";
 
 let database: TestDatabase;
@@ -77,12 +77,36 @@ describe("migrate", () => {
   });
 });
 
+/** Adds a customer the way it was done before customers had an email address. */
+async function addOldCustomer(): Promise<string> {
+  await database.pool.query("INSERT INTO plans VALUES ('free', 1000, 100000, 0)");
+  const { rows } = await database.pool.query<{ id: string }>(
+    "INSERT INTO tenants (name) VALUES ('Old customer') RETURNING id",
+  );
+  return rows[0]!.id;
+}
+
+describe("004_create_usage_alerts.sql", () => {
+  it("gives the customers from before a made-up address, until the seed command sets the real one", async () => {
+    for (const name of ["001_create_tables.sql", "002_save_prices_with_usage.sql"]) {
+      await copyFile(`migrations/${name}`, join(directory, name));
+    }
+    await migrate(database.pool, directory);
+    const id = await addOldCustomer();
+
+    await migrate(database.pool);
+
+    const { rows } = await database.pool.query("SELECT email FROM tenants");
+    expect(rows).toEqual([{ email: `unknown-${id}@customer.example` }]);
+  });
+});
+
 describe("002_save_prices_with_usage.sql", () => {
   it("gives the events from before the price list the first prices", async () => {
     const { pool } = database;
     await copyFile("migrations/001_create_tables.sql", join(directory, "001_create_tables.sql"));
     await migrate(pool, directory);
-    const { tenantId } = await addCustomer(pool);
+    const tenantId = await addOldCustomer();
     const periodId = await openPeriod(pool, tenantId, "free", {
       startsAt: new Date("2026-01-01T00:00:00Z"),
       endsAt: new Date("2026-02-01T00:00:00Z"),

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 import { generateApiKey, hashApiKey } from "../src/logic/api-keys.js";
 import type { Period } from "../src/logic/periods.js";
@@ -8,6 +9,7 @@ import type { SubscriptionStatus, TokenCounts } from "../src/logic/usage.js";
 export interface TestCustomer {
   tenantId: string;
   apiKey: string;
+  email: string;
 }
 
 /** Adds a customer on the Free plan, with a working API key. */
@@ -20,8 +22,10 @@ export async function addCustomer(pool: Pool): Promise<TestCustomer> {
       plan.monthlyPriceMicros,
     ]);
   }
+  const email = `${randomUUID()}@customer.example`;
   const { rows } = await pool.query<{ id: string }>(
-    "INSERT INTO tenants (name) VALUES ('Test customer') RETURNING id",
+    "INSERT INTO tenants (name, email) VALUES ('Test customer', $1) RETURNING id",
+    [email],
   );
   const tenantId = rows[0]!.id;
   const apiKey = generateApiKey();
@@ -33,7 +37,7 @@ export async function addCustomer(pool: Pool): Promise<TestCustomer> {
     "INSERT INTO subscriptions (tenant_id, plan_id, status) VALUES ($1, 'free', 'active')",
     [tenantId],
   );
-  return { tenantId, apiKey };
+  return { tenantId, apiKey, email };
 }
 
 /** Opens a usage period, and returns its ID. */

@@ -11,6 +11,7 @@ import {
 } from "./periods.js";
 import type { Plan, PlanId } from "./plans.js";
 import type { Prices } from "./prices.js";
+import { findAlerts, type NewAlert } from "./usage-alerts.js";
 
 /** Copied from Stripe. Free customers are always active. */
 export type SubscriptionStatus = "active" | "past_due" | "unpaid";
@@ -73,6 +74,8 @@ export interface TenantUsage extends PeriodStore {
   pricedUsageIn(periodIds: string[]): Promise<Map<string, PricedUsage[]>>;
   /** Returns the answer as it was saved. */
   saveEvent(event: NewUsageEvent): Promise<Answer>;
+  /** Saves the alerts that this period doesn't have yet. A worker sends them. */
+  saveAlerts(periodId: string, alerts: NewAlert[], now: Date): Promise<void>;
 }
 
 export interface RecordedUsage {
@@ -108,7 +111,10 @@ export function recordUsage(
       throw new PaymentFailedError();
     }
     const period = await currentPeriod(usage, now);
-    await checkLimits(usage, period, { calls: 1, tokens: totalTokens(tokens) }, now);
+    const plan = await usage.findPlan(period.planId);
+    const used = await usage.usedIn(period.id);
+    const requested = { calls: 1, tokens: totalTokens(tokens) };
+    await checkLimits(usage, plan, period, used, requested, now);
 
     const id = randomUUID();
     const answer = await usage.saveEvent({
@@ -124,6 +130,8 @@ export function recordUsage(
         costMicros: costMicros({ calls: 1, ...tokens }, prices),
       },
     });
+    const usedNow = { calls: used.calls + requested.calls, tokens: used.tokens + requested.tokens };
+    await usage.saveAlerts(period.id, findAlerts(plan, usedNow), now);
     return { answer, replayed: false };
   });
 }
@@ -146,12 +154,13 @@ export function totalTokens(tokens: TokenCounts): number {
 
 async function checkLimits(
   usage: TenantUsage,
+  plan: Plan,
   period: OpenPeriod,
+  used: Usage,
   requested: Usage,
   now: Date,
 ): Promise<void> {
-  const plan = await usage.findPlan(period.planId);
-  const reached = findReachedLimit(plan, await usage.usedIn(period.id), requested);
+  const reached = findReachedLimit(plan, used, requested);
   if (!reached) {
     return;
   }
