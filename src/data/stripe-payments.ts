@@ -1,6 +1,8 @@
 import Stripe from "stripe";
 import type { NewCheckout, Payments } from "../logic/checkout.js";
 import { PaymentsUnavailableError } from "../logic/errors.js";
+import type { RunningSubscription, Subscriptions } from "../logic/subscription-sync.js";
+import type { SubscriptionStatus } from "../logic/usage.js";
 
 const TIMEOUT_MS = 5_000;
 
@@ -11,7 +13,7 @@ const MICROS_PER_CENT = 10_000;
 const ENDED: readonly string[] = ["canceled", "incomplete_expired"];
 
 /** The only code that talks to Stripe. */
-export class StripePayments implements Payments {
+export class StripePayments implements Payments, Subscriptions {
   private readonly stripe: Stripe;
 
   constructor(
@@ -47,11 +49,30 @@ export class StripePayments implements Payments {
   }
 
   async hasSubscription(customerId: string): Promise<boolean> {
+    const subscriptions = await this.listSubscriptions(customerId);
+    return subscriptions.some(({ status }) => !ENDED.includes(status));
+  }
+
+  async findRunningSubscriptions(customerId: string): Promise<RunningSubscription[]> {
+    const subscriptions = await this.listSubscriptions(customerId);
+    return subscriptions.flatMap(({ id, status, items }) => {
+      if (!isRunning(status)) {
+        return [];
+      }
+      // Pro is the only thing in the subscription, and Stripe keeps the dates on that item.
+      const { current_period_start, current_period_end } = items.data[0]!;
+      const period = { startsAt: toDate(current_period_start), endsAt: toDate(current_period_end) };
+      return [{ id, status, period }];
+    });
+  }
+
+  /** The newest first. */
+  private async listSubscriptions(customerId: string): Promise<Stripe.Subscription[]> {
     // Without a status, Stripe leaves out the cancelled ones, so they can't fill up the list.
     const { data } = await ask(() =>
       this.stripe.subscriptions.list({ customer: customerId, limit: 100 }),
     );
-    return data.some(({ status }) => !ENDED.includes(status));
+    return data;
   }
 
   async createCheckout({ customerId, plan, after }: NewCheckout): Promise<string> {
@@ -85,6 +106,16 @@ export class StripePayments implements Payments {
     );
     return page.url!;
   }
+}
+
+/** The others have ended, or their first payment never went through. */
+function isRunning(status: string): status is SubscriptionStatus {
+  return status === "active" || status === "past_due" || status === "unpaid";
+}
+
+/** Stripe counts time in seconds. */
+function toDate(seconds: number): Date {
+  return new Date(seconds * 1_000);
 }
 
 /** Tells "Stripe can't answer now" apart from "I asked for something wrong". */

@@ -8,3 +8,4 @@ endpoints:
   - POST /generate
   - GET /usage
   - POST /checkout
+  - POST /webhooks/stripe

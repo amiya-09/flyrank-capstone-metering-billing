@@ -17,6 +17,17 @@ export interface ClosedPeriod extends Period {
   planId: PlanId;
 }
 
+/** The usage periods of one locked tenant. */
+export interface PeriodStore {
+  findOpenPeriod(): Promise<OpenPeriod | undefined>;
+  /**
+   * Opens a period that starts at 0. If this tenant already had one with this plan and start, it
+   * is opened again with the usage it had, so nobody gets the same allowance twice.
+   */
+  openPeriod(planId: PlanId, period: Period): Promise<OpenPeriod>;
+  closePeriod(id: string, closedAt: Date): Promise<void>;
+}
+
 /** The calendar month in UTC. The end belongs to the next month. */
 export function calendarMonth(now: Date): Period {
   const year = now.getUTCFullYear();

@@ -3,10 +3,12 @@ import {
   AlreadySubscribedError,
   DatabaseUnavailableError,
   IdempotencyKeyReusedError,
+  InvalidSignatureError,
   PaymentFailedError,
   PaymentsNotSetUpError,
   PaymentsUnavailableError,
   QuotaExceededError,
+  WebhooksNotSetUpError,
 } from "../logic/errors.js";
 import { quotaMessage } from "./quota-message.js";
 
@@ -114,6 +116,24 @@ export const errorHandler: ErrorRequestHandler = (error, _req, res, next) => {
       503,
       "payments_unavailable",
       "Stripe can't be reached, so there is no payment page. Please try again shortly.",
+    );
+    return;
+  }
+  if (error instanceof InvalidSignatureError) {
+    sendError(
+      res,
+      400,
+      "invalid_signature",
+      "The signature is missing, wrong or too old, so this message was not accepted.",
+    );
+    return;
+  }
+  if (error instanceof WebhooksNotSetUpError) {
+    sendError(
+      res,
+      503,
+      "webhooks_not_set_up",
+      "Messages from Stripe are not set up on this server. Please send this one again later.",
     );
     return;
   }

@@ -138,7 +138,7 @@ describe("asking twice", () => {
 
   it("answers 409 when the page is still open but a subscription exists, made by hand in Stripe", async () => {
     await checkout();
-    payments.subscriptions.push(payments.customers[0]!.id);
+    payments.subscribe(payments.customers[0]!.id);
 
     expect((await checkout()).status).toBe(409);
   });
@@ -156,7 +156,7 @@ describe("asking twice", () => {
   it("gives a new page to a customer whose earlier subscription has ended", async () => {
     const { body } = await checkout();
     payments.pay(body.url);
-    payments.subscriptions.length = 0;
+    payments.subscriptions = [];
 
     const response = await checkout();
 

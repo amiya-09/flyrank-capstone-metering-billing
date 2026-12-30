@@ -1,5 +1,8 @@
+import { randomUUID } from "node:crypto";
 import { PaymentsUnavailableError } from "../src/logic/errors.js";
 import type { NewCheckout, Payments } from "../src/logic/checkout.js";
+import { calendarMonth } from "../src/logic/periods.js";
+import type { RunningSubscription, Subscriptions } from "../src/logic/subscription-sync.js";
 
 interface Page {
   id: string;
@@ -9,12 +12,12 @@ interface Page {
   status: "open" | "complete" | "expired";
 }
 
-/** Behaves like Stripe as far as Checkout needs it, but in memory. */
-export class FakePayments implements Payments {
+/** Behaves like Stripe as far as this app needs it, but in memory. */
+export class FakePayments implements Payments, Subscriptions {
   readonly customers: { id: string; tenantId: string; name: string }[] = [];
   readonly pages: Page[] = [];
-  /** The customer IDs, with one entry for each subscription they pay for */
-  readonly subscriptions: string[] = [];
+  /** The ones that run at this moment. A test ends one by taking it out. */
+  subscriptions: (RunningSubscription & { customerId: string })[] = [];
   down = false;
   calls = 0;
 
@@ -33,7 +36,30 @@ export class FakePayments implements Payments {
 
   async hasSubscription(customerId: string) {
     await this.answer();
-    return this.subscriptions.includes(customerId);
+    return this.subscriptions.some((subscription) => subscription.customerId === customerId);
+  }
+
+  async findRunningSubscriptions(customerId: string) {
+    // Like at Stripe, the answer describes the moment of the question.
+    const running = this.subscriptions
+      .filter((subscription) => subscription.customerId === customerId)
+      .map(({ id, status, period }) => ({ id, status, period }))
+      .reverse();
+    await this.answer();
+    return running;
+  }
+
+  /** Adds a subscription without a payment page, and returns it so that a test can change it. */
+  subscribe(customerId: string, details: Partial<RunningSubscription> = {}) {
+    const subscription = {
+      id: `sub_${randomUUID()}`,
+      status: "active" as const,
+      period: calendarMonth(new Date()),
+      ...details,
+      customerId,
+    };
+    this.subscriptions.push(subscription);
+    return subscription;
   }
 
   async createCheckout({ customerId, plan, after }: NewCheckout) {
@@ -60,7 +86,7 @@ export class FakePayments implements Payments {
       throw new Error("This page can't be paid.");
     }
     page.status = "complete";
-    this.subscriptions.push(page.customerId);
+    this.subscribe(page.customerId);
   }
 
   private async answer(): Promise<void> {

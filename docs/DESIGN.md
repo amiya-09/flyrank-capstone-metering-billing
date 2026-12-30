@@ -38,7 +38,7 @@ IDs, `created_at` and similar columns are left out. All times are UTC. Money is 
 | `subscriptions` | `tenant_id`, `plan_id`, `status`, `stripe_subscription_id`, period start and end from Stripe | One row per tenant. Free tenants have one too. Pro is only possible with a Stripe subscription |
 | `usage_periods` | `tenant_id`, `plan_id`, `starts_at`, `ends_at`, `closed_at` | Only one open period per tenant. The same period can't be created twice |
 | `usage_events` | `tenant_id`, `period_id`, `idempotency_key`, `request_hash`, four token counts, four prices, `response` | `(tenant_id, idempotency_key)` is unique. Counts and prices can't be negative. The period must belong to the same tenant |
-| `stripe_events` | Stripe's event ID, type, subscription ID, `status`, `attempts`, `next_attempt_at`, `last_error` | Event ID is unique |
+| `stripe_events` | Stripe's event ID, type, customer ID, `status`, `attempts`, `next_attempt_at`, `last_error` | Event ID is unique |
 
 One usage event is one billable request. It counts as one API call and also carries its tokens, so a request can never be half recorded.
 
@@ -96,7 +96,7 @@ The page Stripe sends the browser to after a payment. It needs no key, because a
 
 ### `POST /webhooks/stripe`
 
-Checks Stripe's signature, saves the event and answers `200`. The worker does the rest.
+Checks Stripe's signature, saves the event and answers `200`. The worker does the rest. It needs no API key, because the signature proves who is calling. The answer says what happened to the message: `{ "result": "saved" }`, `"duplicate"` or `"ignored"`.
 
 ### `GET /health`
 
@@ -119,7 +119,7 @@ Every error has the same shape, with a code for programs and a message for peopl
 | `409` | The same idempotency key with a different request, or a second Pro subscription |
 | `429` | This request would go over the call or token limit. Sent with `Retry-After` when I know the reset date and waiting helps |
 | `500` | A bug on my side. The details go to the log and not to the caller |
-| `503` | The database or Stripe can't be reached, or no Stripe key is set. It is safe to send the request again, for `/generate` with the same key |
+| `503` | The database or Stripe can't be reached, or no Stripe key or webhook secret is set. It is safe to send the request again, for `/generate` with the same key |
 
 A request is allowed or refused as a whole. With 98,000 of 100,000 tokens used, a request for 3,800 gets a `429`, and a request for 2,000 still fits.
 
@@ -170,12 +170,26 @@ I listen for `checkout.session.completed`, `customer.subscription.updated` and `
 
 Stripe can send an event twice, and it doesn't promise the right order. So I use the webhook as a signal that something changed, and then ask Stripe for the current state.
 
-1. Check the signature on the raw body. Fake: `400`, and nothing is saved.
+1. Check the signature on the raw body. Fake, or older than 5 minutes: `400`, and nothing is saved.
 2. Save the event ID. If it is already there, answer `200` and stop.
-3. The worker takes one event at a time and fetches that subscription from Stripe. It finds the tenant by the Stripe customer ID I saved at Checkout.
+3. The worker takes one event at a time. It finds the tenant by the Stripe customer ID I saved at Checkout, and asks Stripe which subscriptions this customer has now. If I don't know the customer, it ignores the event.
 4. In one transaction it locks the tenant, updates the plan, opens a new period if the plan or the Stripe dates changed, and marks the event as done.
 
-If the worker crashes, either everything in step 4 was saved or nothing was. Running it again finds the period already open, so usage isn't reset. If a step fails, the worker tries again with longer waits. After the last try it marks the event as failed and logs an alert.
+If the worker crashes, either everything in step 4 was saved or nothing was. Running it again finds the period that is already there, so usage isn't reset.
+
+**Why I ask for all subscriptions of the customer.** My first plan was to fetch only the one in the message. Then a message about an old subscription needs a rule of its own, so that it can't end the current one. Asking what the customer has now gives the right answer for any message, in any order.
+
+**One worker at a time.** The worker runs inside the app, so there is one thing to start. If two copies of the app run, a lock in the database lets only one of them work. Otherwise a slow copy could save an old answer from Stripe over a newer one. The tenant is locked only after Stripe has answered, so billable requests don't wait for Stripe.
+
+**When a step fails.** I have already answered `200`, so Stripe won't send the message again. I have to try again myself, because this customer may have paid:
+
+| Try | Wait before it | What happens if it fails |
+| --- | --- | --- |
+| 1 | None | |
+| 2 to 5 | 10 seconds, 1 minute, 5 minutes, 15 minutes | After try 5 it logs an alert and goes on |
+| 6 to 77 | 1 hour each, for 3 days | After the last one it logs an alert and marks the event as failed |
+
+Three days is also how long Stripe tries to deliver a live message. If the database is away, that doesn't count as a try.
 
 | Stripe says | What I do |
 | --- | --- |
@@ -184,7 +198,7 @@ If the worker crashes, either everything in step 4 was saved or nothing was. Run
 | `canceled` | Back to Free, with a new period |
 | `incomplete` or `incomplete_expired` | Nothing. The first payment never went through |
 
-A message about an old subscription can't end the current one.
+"Nothing" and "back to Free" are the same rule: a customer without a running subscription is on Free, and a customer who is already there keeps their period. So a message about an old subscription can't end the current one either.
 
 ## Cost
 
@@ -217,4 +231,7 @@ I also leave out user logins, a dashboard and a page to update a failed card.
 - Requests from one tenant wait for each other, and each one that waits holds one of the app's ten database connections. A very large burst from one tenant can therefore slow down the others.
 - If Stripe answers with an error of its own while it makes a Checkout page, it repeats that answer for the same idempotency key, for at least 24 hours. That customer would then get a `503` for that long. I accept that, because a new key could mean two pages.
 - The saved Stripe customer belongs to one Stripe account. After a switch to a key from another account, the database has to be reset.
+- An event that was given up stays in the table as failed, and nobody tries it again by itself. The README shows how to start it again by hand.
+- While the worker waits for Stripe, it holds one of the app's ten database connections.
+- If someone makes a second subscription for the same customer by hand in Stripe, I stay with the first one until it ends. The customer pays for both.
 - The worker handles one event at a time. That is enough here, but a large service would need more.

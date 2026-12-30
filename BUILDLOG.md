@@ -49,3 +49,10 @@ I built this project with an AI assistant. This is where it helped, where it was
 - **Where it was wrong:** it used a setting for card payments that this version of Stripe's library no longer has. All the tests passed, because my stand-in for Stripe accepts anything. The type check caught it. A stand-in only proves what I send, not that Stripe accepts it, so I also ran it against the real test mode.
 - **What the first version missed:** when a page was still open, it returned that page without asking about a subscription. A subscription made by hand in Stripe would have gone unnoticed. Now it always asks. Two of the 20 breaks also went unnoticed at first. One needed a test, and the other showed that a setting did nothing useful, so I removed it.
 - **What changed in older code:** looking up a plan is now shared between usage and checkout.
+
+## Piece 9: Stripe webhook and the background job
+
+- **Where AI helped:** it pointed out that Stripe doesn't send a message again once I have answered `200`, so I have to do the retries myself. I chose to raise an alert after 5 failed tries and to keep trying for 3 days, because someone who has paid shouldn't depend on me noticing a log line. It wrote the tests first, then the code, and ran it against Stripe's test mode, with an outage, a cancellation and a declined card.
+- **What the design got wrong:** I had planned to fetch only the subscription that the message is about. Then a late message about an old subscription needs a special rule. Asking Stripe what the customer has now needs no such rule, so I changed the design and the table.
+- **Where it was wrong:** it broke 35 parts on purpose, and six of those breaks went unnoticed at first. Five needed a better test, such as a database that goes away in the middle of the work. The sixth showed that a check did nothing, so it is gone. The first new test for the customer lock still passed without the lock, and had to be made stricter.
+- **What changed in older code:** opening and closing a usage period is now shared between the billable requests and the worker. Opening a period that already exists brings back its usage and never starts it at 0.

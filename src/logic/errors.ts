@@ -31,6 +31,16 @@ export class PaymentsNotSetUpError extends Error {
   override name = "PaymentsNotSetUpError";
 }
 
+/** The message doesn't come from Stripe, or it is too old to be sure. */
+export class InvalidSignatureError extends Error {
+  override name = "InvalidSignatureError";
+}
+
+/** This app was started without a webhook secret, so it can't tell real messages from fake ones. */
+export class WebhooksNotSetUpError extends Error {
+  override name = "WebhooksNotSetUpError";
+}
+
 /** The request would go over a limit of the plan. Nothing was saved, so its key is still free. */
 export class QuotaExceededError extends Error {
   override name = "QuotaExceededError";

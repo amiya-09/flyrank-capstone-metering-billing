@@ -1,7 +1,7 @@
-import type { Pool, PoolClient } from "pg";
+import type { Pool } from "pg";
 import type { PricedUsage } from "../logic/cost.js";
 import type { Usage } from "../logic/limits.js";
-import type { ClosedPeriod, OpenPeriod, Period } from "../logic/periods.js";
+import type { ClosedPeriod } from "../logic/periods.js";
 import type { PlanId } from "../logic/plans.js";
 import type {
   Answer,
@@ -10,6 +10,7 @@ import type {
   TenantUsage,
   UsageStore,
 } from "../logic/usage.js";
+import { lockTenant, PostgresPeriods } from "./postgres-periods.js";
 import { findPlan } from "./postgres-plans.js";
 import { runQuery } from "./query.js";
 import { inTransaction } from "./transaction.js";
@@ -22,19 +23,13 @@ export class PostgresUsage implements UsageStore {
     work: (usage: TenantUsage) => Promise<Result>,
   ): Promise<Result> {
     return inTransaction(this.pool, async (client) => {
-      // The lock is released when the transaction ends, even if the app crashes.
-      await runQuery(client, "SELECT 1 FROM tenants WHERE id = $1 FOR UPDATE", [tenantId]);
+      await lockTenant(client, tenantId);
       return work(new PostgresTenantUsage(client, tenantId));
     });
   }
 }
 
-class PostgresTenantUsage implements TenantUsage {
-  constructor(
-    private readonly client: PoolClient,
-    private readonly tenantId: string,
-  ) {}
-
+class PostgresTenantUsage extends PostgresPeriods implements TenantUsage {
   async findEvent(idempotencyKey: string) {
     const rows = await runQuery<{ requestHash: string; answer: Answer }>(
       this.client,
@@ -56,35 +51,6 @@ class PostgresTenantUsage implements TenantUsage {
 
   findPlan(id: PlanId) {
     return findPlan(this.client, id);
-  }
-
-  async findOpenPeriod() {
-    const rows = await runQuery<OpenPeriod>(
-      this.client,
-      `SELECT id, plan_id AS "planId", starts_at AS "startsAt", ends_at AS "endsAt"
-       FROM usage_periods WHERE tenant_id = $1 AND closed_at IS NULL`,
-      [this.tenantId],
-    );
-    return rows[0];
-  }
-
-  async openFreePeriod({ startsAt, endsAt }: Period) {
-    const rows = await runQuery<OpenPeriod>(
-      this.client,
-      `INSERT INTO usage_periods (tenant_id, plan_id, starts_at, ends_at)
-       VALUES ($1, 'free', $2, $3)
-       RETURNING id, plan_id AS "planId", starts_at AS "startsAt", ends_at AS "endsAt"`,
-      [this.tenantId, startsAt, endsAt],
-    );
-    return rows[0]!;
-  }
-
-  async closePeriod(id: string, closedAt: Date) {
-    await runQuery(
-      this.client,
-      "UPDATE usage_periods SET closed_at = $3 WHERE tenant_id = $1 AND id = $2",
-      [this.tenantId, id, closedAt],
-    );
   }
 
   async usedIn(periodId: string): Promise<Usage> {
