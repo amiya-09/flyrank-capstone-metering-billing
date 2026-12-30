@@ -15,6 +15,7 @@ let commands: string[];
 let messages: string[];
 /** What the server says to an address. A test can make it refuse, or say nothing at all. */
 let answerToAddress: string | undefined;
+let greeting: string | undefined;
 
 /** Speaks just enough SMTP to take an email. */
 beforeEach(async () => {
@@ -22,12 +23,13 @@ beforeEach(async () => {
   commands = [];
   messages = [];
   answerToAddress = "250 OK";
+  greeting = "220 test";
   server = createServer((socket) => {
     sockets.push(socket);
     let message: string[] | undefined;
     let rest = "";
     const say = (line: string) => socket.write(`${line}\r\n`);
-    say("220 test");
+    if (greeting !== undefined) say(greeting);
     socket.on("error", () => {});
     socket.on("data", (data) => {
       const lines = (rest + data.toString()).split("\r\n");
@@ -111,5 +113,11 @@ describe("SmtpMailer", () => {
     answerToAddress = undefined;
 
     await expect(mailer(50).send(EMAIL)).rejects.toThrow(/timeout/i);
+  });
+
+  it("gives up when the server never says anything", async () => {
+    greeting = undefined;
+
+    await expect(mailer(50).send(EMAIL)).rejects.toThrow(/timeout|greeting/i);
   });
 });

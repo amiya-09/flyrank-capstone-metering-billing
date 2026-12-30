@@ -552,3 +552,82 @@ $ docker compose run --rm --build test
 ```
 
 `tests/schema.test.ts` tries to save the bad rows directly, without going through my code: the same idempotency key twice, negative tokens, an event in another customer's period, two open periods, and Pro without a Stripe subscription.
+
+## Stretch goal: usage alerts
+
+This is not one of the boxes in the Definition of Done.
+
+### An email at 80% and at 100%, once each (piece 11)
+
+This ran in Docker, with the test inbox. Northwind Books is on Free, with 100,000 tokens. The number after each key is the total after that request:
+
+```
+order-1: 200   79,000    inbox: 0
+order-2: 200   80,000
+order-2: 200   80,000    (a retry)
+order-3: 200   81,000    inbox: 1
+order-4: 429   81,000    (30,000 more would not fit)
+order-5: 200  100,000    inbox: 2
+
+billing@northwind-books.example | You have used at least 80% of your AI tokens
+billing@northwind-books.example | You have used all your AI tokens
+```
+
+### The mail server is down, and nothing is lost (piece 11)
+
+I stopped the mail server. Blue Kettle Studio then jumped from 70% to 100% with one request, which still got its `200`. After the first failed try I restarted the app and started the mail server again. Only the 100% alert was saved, and it arrived on the second try:
+
+```
+Usage alert 18d9d5ff-b774-4b64-ad55-a83c3ab24389 (100% of tokens) for Blue Kettle Studio failed. Next try: 2026-12-30T17:59:27.558Z. Error: Connection timeout
+Usage alert 18d9d5ff-b774-4b64-ad55-a83c3ab24389 (100% of tokens) for Blue Kettle Studio is sent
+
+        name        | counted | threshold |  used  | status | attempts
+--------------------+---------+-----------+--------+--------+----------
+ Northwind Books    | tokens  |        80 |  80000 | sent   |        1
+ Northwind Books    | tokens  |       100 | 100000 | sent   |        1
+ Blue Kettle Studio | tokens  |       100 | 100000 | sent   |        2
+```
+
+This is the email:
+
+```
+Hello Blue Kettle Studio,
+
+You have used 100,000 of 100,000 AI tokens on the Free plan. New requests that use tokens are refused until your limit resets.
+
+Your limit resets on 1 January 2027 at 00:00 UTC. If you need more before then, you can upgrade to Pro.
+```
+
+### The tests that prove it (piece 11)
+
+```
+$ docker compose run --rm --build test
+ ✓ tests/generate.test.ts (40 tests)
+ ✓ tests/stripe-events.test.ts (29 tests)
+ ✓ tests/usage-alerts.test.ts (35 tests)
+ ✓ tests/usage-report.test.ts (17 tests)
+ ✓ tests/schema.test.ts (26 tests)
+ ✓ tests/checkout.test.ts (20 tests)
+ ✓ tests/usage.test.ts (15 tests)
+ ✓ tests/limits.test.ts (26 tests)
+ ✓ tests/webhooks.test.ts (19 tests)
+ ✓ tests/stripe-payments.test.ts (30 tests)
+ ✓ tests/api-keys.test.ts (10 tests)
+ ✓ tests/worker.test.ts (8 tests)
+ ✓ tests/cost.test.ts (20 tests)
+ ✓ tests/migrate.test.ts (6 tests)
+ ✓ tests/get-usage.test.ts (7 tests)
+ ✓ tests/config.test.ts (22 tests)
+ ✓ tests/smtp-mailer.test.ts (6 tests)
+ ✓ tests/errors.test.ts (5 tests)
+ ✓ tests/demo-data.test.ts (7 tests)
+ ✓ tests/alert-email.test.ts (5 tests)
+ ✓ tests/transaction.test.ts (1 test)
+ ✓ tests/upgrade.test.ts (1 test)
+ ✓ tests/health.test.ts (4 tests)
+
+ Test Files  23 passed (23)
+      Tests  359 passed (359)
+```
+
+`tests/usage-alerts.test.ts` checks just under, exactly at and over both percentages, 20 requests at once, a retry, a new month, an upgrade, a mail server that is down and two copies of the app. `tests/smtp-mailer.test.ts` sends real SMTP to a small stand-in server. `tests/transaction.test.ts` checks that a dropped database connection no longer stops the app.

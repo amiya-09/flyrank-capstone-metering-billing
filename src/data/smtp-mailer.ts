@@ -18,7 +18,6 @@ export class SmtpMailer implements Mailer {
     this.transport = createTransport({
       url: smtpUrl,
       connectionTimeout: timeoutMs,
-      greetingTimeout: timeoutMs,
       socketTimeout: timeoutMs,
     });
     this.domain = /@([^\s@>]+)/.exec(from)![1]!;

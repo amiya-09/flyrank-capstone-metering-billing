@@ -56,3 +56,12 @@ I built this project with an AI assistant. This is where it helped, where it was
 - **What the design got wrong:** I had planned to fetch only the subscription that the message is about. Then a late message about an old subscription needs a special rule. Asking Stripe what the customer has now needs no such rule, so I changed the design and the table.
 - **Where it was wrong:** it broke 35 parts on purpose, and six of those breaks went unnoticed at first. Five needed a better test, such as a database that goes away in the middle of the work. The sixth showed that a check did nothing, so it is gone. The first new test for the customer lock still passed without the lock, and had to be made stricter.
 - **What changed in older code:** opening and closing a usage period is now shared between the billable requests and the worker. Opening a period that already exists brings back its usage and never starts it at 0.
+
+## Piece 11: usage alerts
+
+I built this one before piece 10, because I wanted the stretch goals done before the final checks.
+
+- **Where AI helped:** it laid out three ways to reach a customer. I chose a real email to a test inbox, because a list that the customer has to open notifies nobody. It wrote the tests first, then the code, and broke 35 parts on purpose to see that a test fails each time.
+- **Where it was wrong:** it set two timeouts for the mail server where one was enough. Taking the second one out changed nothing, so it is gone. One break is still not noticed by a test: the timeout for a mail server that can't be reached at all. I saw that one work in Docker, when the mail server was stopped.
+- **What the old code got wrong:** when the database connection dropped while the worker was waiting for Stripe, the whole app stopped. The test from piece 9 for this case passed, but the error showed up beside it in some runs. The email worker waits in the same way, so I fixed it for both and gave it a test of its own.
+- **What changed in older code:** the rules for trying again are now shared by both workers. Every customer now has an email address.
