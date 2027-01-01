@@ -201,6 +201,16 @@ describe("a missed message", () => {
     });
   });
 
+  it("about a new start: a new period begins there", async () => {
+    const subscription = stripe.subscribe(customer.stripeId, { period: PAID });
+    await receiveAndWork();
+    subscription.period = { startsAt: new Date("2026-01-20T00:00:00Z"), endsAt: PAID.endsAt };
+
+    expect(await check()).toMatchObject({ result: "fixed" });
+
+    expect(await usage()).toMatchObject({ period: dates(subscription.period) });
+  });
+
   it("about a second subscription that replaced the first: the new one is saved", async () => {
     stripe.subscribe(customer.stripeId, { period: PAID });
     await receiveAndWork();
