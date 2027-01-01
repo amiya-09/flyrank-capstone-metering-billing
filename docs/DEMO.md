@@ -34,7 +34,7 @@ docker compose --profile stripe down -v
 docker compose --profile stripe up --build
 ```
 
-I wait for `Listening on port 3000` and for the Stripe CLI to say `Ready!`.
+I wait for `Listening on port 3000` and for the Stripe CLI to say `Ready!`. The `Ready!` line shows the webhook secret, so I clear the window before I share my screen. On a Mac that is Cmd+K.
 
 **Terminal 2**, in the same folder, adds the demo customers:
 
@@ -114,14 +114,16 @@ curl -i -X POST http://localhost:3000/webhooks/stripe -H "Stripe-Signature: t=1,
 
 It gets a `400`, and nothing is saved.
 
-Then the real one again. I copy its ID from the `is done` line in terminal 1:
+Then the real one again. The first line looks up its ID, and the second asks Stripe to send it once more:
 
 ```
-docker compose exec stripe stripe events resend evt_paste_the_id_here
+EVT=$(docker compose exec -T db psql -U billing billing -Atc "SELECT id FROM stripe_events WHERE type = 'checkout.session.completed'")
+docker compose exec stripe stripe events resend "$EVT" > /dev/null
+docker compose --profile stripe logs app stripe | grep "$EVT"
 docker compose exec db psql -U billing billing -c "SELECT id, type, status, attempts FROM stripe_events"
 ```
 
-Terminal 1 shows that the message arrived a second time and got a `200`. There is no second `is done` line, and the table still has one row with one attempt.
+The log shows that the message arrived twice and got a `200` both times. There is only one `is done` line, and the table still has one row with one attempt.
 
 > Stripe may send a message twice. If I handled it twice, the usage could start at 0 again and the customer would get a second allowance.
 

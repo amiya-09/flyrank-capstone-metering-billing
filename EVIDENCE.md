@@ -254,8 +254,49 @@ $ docker compose run --rm --build test
 
 ## Stripe integration
 
-- [ ] Subscription checkout works end to end in Stripe test mode.
+- [x] Subscription checkout works end to end in Stripe test mode.
 - [x] Webhooks verify signatures, ignore duplicate events, and update the tenant's plan and status.
+
+### One payment, all the way through (piece 10)
+
+This is the whole path on my own Mac, with nothing done by hand in between: I paid on Stripe's page with the test card, and the Stripe CLI passed the message on to the app. Copper Lane Bakery was at the Free limit, and `order-3` had just been refused:
+
+```
+$ call order-3
+HTTP/1.1 429 Too Many Requests
+Retry-After: 2617243
+{"error":{"code":"quota_exceeded","message":"You have used 1,000 of 1,000 API calls on the Free plan. Your limit resets on 1 February 2027 at 00:00 UTC. Upgrading to Pro gives you 10,000."}}
+
+(I paid on Stripe's page)
+stripe-1  | 2027-01-01 17:01:23   --> checkout.session.completed [evt_1Ut9Ch0eIQ37cXvBHiRDqrL7]
+stripe-1  | 2027-01-01 17:01:23  <--  [200] POST http://app:3000/webhooks/stripe [evt_1Ut9Ch0eIQ37cXvBHiRDqrL7]
+app-1     | Stripe message evt_1Ut9Ch0eIQ37cXvBHiRDqrL7 for customer cus_Vuz97jK3wyqUJP is done: checkout.session.completed
+```
+
+The customer is on Pro with the new limits, and the same `order-3` now works, with the same key. `call` and `usage` are the two short commands from `docs/DEMO.md`:
+
+```
+$ usage
+{"plan":"pro","status":"active","period":{"startsAt":"2027-01-01T17:01:20.000Z","endsAt":"2027-02-01T17:01:20.000Z"},"apiCalls":{"used":0,"limit":10000,"remaining":10000},"tokens":{"used":0,"limit":1000000,"remaining":1000000},"costMicros":0,"earlierPeriods":[{"plan":"free","period":{"startsAt":"2027-01-01T00:00:00.000Z","endsAt":"2027-01-01T17:01:23.764Z"},"apiCalls":{"used":1000},"tokens":{"used":67480},"costMicros":1271500}]}
+
+$ call order-3
+HTTP/1.1 200 OK
+{"usage":{"apiCalls":1,"inputTokens":1000,"totalTokens":3800,"outputTokens":500,"reasoningTokens":300,"cachedInputTokens":2000},"eventId":"787a9da8-a141-4ef2-8be6-1b29a1ef83b8","costMicros":12000}
+```
+
+Then I let Stripe send the same message again, with `stripe events resend`. It arrived and got a `200`, but it was worked on only once, and the usage is still 1:
+
+```
+stripe-1  | 2027-01-01 17:08:46   --> checkout.session.completed [evt_1Ut9Ch0eIQ37cXvBHiRDqrL7]
+stripe-1  | 2027-01-01 17:08:46  <--  [200] POST http://app:3000/webhooks/stripe [evt_1Ut9Ch0eIQ37cXvBHiRDqrL7]
+
+              id              |            type            | status | attempts 
+------------------------------+----------------------------+--------+----------
+ evt_1Ut9Ch0eIQ37cXvBHiRDqrL7 | checkout.session.completed | done   |        1
+
+$ usage
+{"plan":"pro", ... "apiCalls":{"used":1,"limit":10000,"remaining":9999},"tokens":{"used":3800,"limit":1000000,"remaining":996200},"costMicros":12000, ...
+```
 
 ### A payment page for Pro (piece 8)
 
@@ -335,7 +376,7 @@ $ docker compose run --rm --build test
 
 ### Stripe's messages change the plan (piece 9)
 
-This ran against Stripe's test mode. The subscription is the one I paid for in piece 8, and the message is the real `checkout.session.completed` that Stripe made for that payment. One part was done by hand: the message was fetched from Stripe, signed with the app's webhook secret and sent to the app, because Stripe can't reach the machine it ran on. The first box stays open until a payment goes all the way through the Stripe CLI.
+This ran against Stripe's test mode. The subscription is the one I paid for in piece 8, and the message is the real `checkout.session.completed` that Stripe made for that payment. One part was done by hand: the message was fetched from Stripe, signed with the app's webhook secret and sent to the app, because Stripe can't reach the machine it ran on. The run without that is above, in "One payment, all the way through".
 
 First the same message with a wrong signature, and then with the right one, while the app had no connection to Stripe. The message is saved, and the customer stays on Free:
 
@@ -513,7 +554,7 @@ order-2  HTTP/1.1 200 OK   Idempotent-Replayed: true            "eventId":"d77ea
  order-2         |     1
 ```
 
-**Probe 3, the upgrade.** Here I made the subscription through Stripe's API and passed its message on by hand, because this machine can't open the payment page. The customer moves to Pro, and the refused `order-3` now works with the same key:
+**Probe 3, the upgrade.** Here I made the subscription through Stripe's API and passed its message on by hand, because that machine couldn't open the payment page. The run with a real payment is in the part about Stripe. The customer moves to Pro, and the refused `order-3` now works with the same key:
 
 ```
 "plan":"pro" ... "apiCalls":{"used":0,"limit":10000,"remaining":10000}
