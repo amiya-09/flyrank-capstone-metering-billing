@@ -65,3 +65,10 @@ I built this one before piece 10, because I wanted the stretch goals done before
 - **Where it was wrong:** it set two timeouts for the mail server where one was enough. Taking the second one out changed nothing, so it is gone. One break is still not noticed by a test: the timeout for a mail server that can't be reached at all. I saw that one work in Docker, when the mail server was stopped.
 - **What the old code got wrong:** when the database connection dropped while the worker was waiting for Stripe, the whole app stopped. The test from piece 9 for this case passed, but the error showed up beside it in some runs. The email worker waits in the same way, so I fixed it for both and gave it a test of its own.
 - **What changed in older code:** the rules for trying again are now shared by both workers. Every customer now has an email address.
+
+## Piece 12: the nightly check with Stripe
+
+- **Where AI helped:** it laid out three things the job could do with a difference: fix it, only report it, or fetch the messages that Stripe couldn't deliver. I agreed with its recommendation to fix the plan and log an alert. It wrote the tests first, then the code, broke 39 parts on purpose to see that a test fails each time, and ran it against Stripe's test mode with a missed payment, a missed cancellation and an outage.
+- **What the design got wrong:** my rule said that a plan changes only after a verified webhook. That can't be true if a lost webhook should be repaired. The rule now says that Stripe itself has to confirm the change.
+- **Where it was wrong:** one of the 39 breaks went unnoticed at first, when a subscription has a new start date and the same end date. It needed a test of its own.
+- **What changed in older code:** copying the plan from Stripe now says what it changed, and writes nothing if everything was the same. The worker for Stripe's messages also does the nightly check, and it now runs without a webhook secret too.

@@ -2,7 +2,7 @@
 
 A backend service for a company that sells software by subscription. For each customer it answers three questions: how much have they used, what does it cost, and have they reached their limit?
 
-**Where it stands:** I am building this in small pieces. The app, the demo customers, the API keys, the metering, the limits, the pricing, the monthly totals, the Stripe payment page, the webhook that moves a paying customer to Pro and the emails near a limit work. The nightly comparison with Stripe and the final checks come next. The full plan is in [docs/DESIGN.md](docs/DESIGN.md).
+**Where it stands:** I am building this in small pieces. The app, the demo customers, the API keys, the metering, the limits, the pricing, the monthly totals, the Stripe payment page, the webhook that moves a paying customer to Pro, the emails near a limit and the nightly check with Stripe work. The final checks come next. The full plan is in [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Run it
 
@@ -158,7 +158,7 @@ A few seconds after the payment, `GET /usage` says Pro, with a new period that s
 Stripe message evt_... for customer cus_... is done: checkout.session.completed
 ```
 
-The page that says thank you changes nothing. Only a signed message from Stripe can change a plan.
+The page that says thank you changes nothing. A plan changes only when Stripe itself confirms it, through a signed message or in the nightly check below.
 
 To see the way back, cancel the subscription in [Stripe's test mode](https://dashboard.stripe.com/test/subscriptions), and choose to cancel it immediately. The customer is on Free again.
 
@@ -180,6 +180,24 @@ Once the cause is fixed, this starts the ones that were given up again:
 docker compose exec db psql -U billing billing -c "UPDATE stripe_events SET status = 'pending', attempts = 0, next_attempt_at = now() WHERE status = 'failed'"
 ```
 
+## When a message from Stripe never arrives
+
+Every night at 03:00 UTC the app asks Stripe which subscription each customer has, and compares that with its own database. If something is different, a message got lost. The app corrects the plan and writes an `ALERT` line:
+
+```
+ALERT: Stripe check for Blue Kettle Studio: I had Free, but Stripe says Pro (active, 2026-12-30 to 2027-01-30). I corrected it. A message from Stripe seems to be lost.
+```
+
+If the app was off at 03:00, it checks when it starts again. If Stripe can't be reached, the plan stays as it is and the app tries again later. Only customers who have asked for a payment page are checked, because Stripe doesn't know the others.
+
+You don't have to wait for the night. This makes every check due now, and the app starts within about 5 seconds:
+
+```
+docker compose exec db psql -U billing billing -c "UPDATE tenants SET next_stripe_check_at = now()"
+```
+
+To see it correct a plan, start the app without the Stripe CLI, with `docker compose up --build`. Ask for a payment page, pay, and then run the command above. No message can arrive, but the customer still moves to Pro.
+
 ## Run the tests
 
 ```
@@ -197,8 +215,8 @@ Logic      src/logic    the rules. Knows nothing about Express or SQL
   |
 Data       src/data     PostgreSQL and Stripe
 
-Workers    src/worker.ts   run the same logic outside of a request: one for the messages from Stripe,
-                           one for the usage alerts
+Workers    src/worker.ts   run the same logic outside of a request: one for the messages from Stripe
+                           and the nightly check, one for the usage alerts
 ```
 
 Only `src/data/stripe-payments.ts` talks to Stripe, and `src/data/stripe-webhooks.ts` checks its signatures. Only `src/data/smtp-mailer.ts` sends email. The tests use stand-ins, so they need no Stripe key and no mail server.
@@ -211,7 +229,7 @@ The tables are in `migrations`, as numbered SQL files. At startup the app runs t
 
 - `GET /usage` shows the last 12 earlier periods. Older ones stay in the database, but no address shows them.
 - A price change needs a new version of the app, because the prices are in the code.
-- Messages that Stripe sends while the Stripe CLI is not running don't reach the app. Start it before you pay.
+- Messages that Stripe sends while the Stripe CLI is not running don't reach the app. The plan is then only corrected in the next nightly check.
 - The saved Stripe customer belongs to one Stripe account. If you switch to a key from another account, run `docker compose down -v` first.
 - There is no way to sign up. The only customers are the two from the demo data, and their email addresses are made up.
 - A customer can't switch the usage alerts off or change the 80%.

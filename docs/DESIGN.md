@@ -10,7 +10,7 @@ My service answers those three questions, and it learns from Stripe who is on wh
 
 1. **One key, one usage event.** A retry never counts twice.
 2. **The limit is exact.** Call 1,000 of 1,000 is allowed, and call 1,001 is refused.
-3. **Stripe holds the truth about payments.** My database changes a plan only after a verified webhook, never because a browser reached a success page.
+3. **Stripe holds the truth about payments.** My database changes a plan only when Stripe itself confirms it: after a verified webhook, or when my nightly check asks Stripe. It never does so because a browser reached a success page.
 
 ## Layers
 
@@ -22,7 +22,8 @@ Logic      metering, quota, pricing, periods, subscription sync
 Data       SQL queries              Stripe gateway   the only code that calls Stripe
                                     Mailer           the only code that sends email
 
-Workers    run the same logic outside the request: one for saved Stripe events, one for usage alerts
+Workers    run the same logic outside the request: one for saved Stripe events and the nightly
+           check, one for usage alerts
 ```
 
 The logic layer knows nothing about Express, SQL or the Stripe library. It also gets the current time passed in, so I can test month ends without waiting for one.
@@ -33,7 +34,7 @@ IDs, `created_at` and similar columns are left out. All times are UTC. Money is 
 
 | Table | What it holds | Rules the database enforces |
 | --- | --- | --- |
-| `tenants` | Name, `email`, `stripe_customer_id` | One tenant per Stripe customer. Everyone has an email address |
+| `tenants` | Name, `email`, `stripe_customer_id`, `next_stripe_check_at`, `stripe_check_failures`, `stripe_check_error` | One tenant per Stripe customer. Everyone has an email address |
 | `api_keys` | `tenant_id`, `key_hash`, `revoked_at` | Hash is unique. The real key is never stored |
 | `plans` | `free` or `pro`, call limit, token limit, monthly price | Limits are above zero |
 | `subscriptions` | `tenant_id`, `plan_id`, `status`, `stripe_subscription_id`, period start and end from Stripe | One row per tenant. Free tenants have one too. Pro is only possible with a Stripe subscription |
@@ -202,6 +203,28 @@ Three days is also how long Stripe tries to deliver a live message. If the datab
 
 "Nothing" and "back to Free" are the same rule: a customer without a running subscription is on Free, and a customer who is already there keeps their period. So a message about an old subscription can't end the current one either.
 
+## The nightly check
+
+A message from Stripe can get lost. My app can be down for longer than Stripe keeps trying, or I can give up on a message after 3 days. Then a customer who paid stays on Free, or one who cancelled keeps Pro, and nothing looks broken. So I also ask Stripe myself, once a night. This is called reconciliation.
+
+1. At 03:00 UTC every customer with a Stripe ID is due. That includes the ones on Free, because a missed upgrade looks like Free.
+2. The worker takes one customer at a time and asks Stripe which subscriptions they have now.
+3. In one transaction it locks the tenant, compares the answer with my database, corrects what is different, and sets the next check to 03:00 of the next night.
+
+**It uses the same code as a webhook.** That code copies what Stripe says now, so a second run finds nothing to change. Usage is never reset by a check.
+
+**It fixes the plan and logs an alert.** Only logging it would be safer against a bug in the job, but then a customer who has paid waits until I read the log. The alert matters too. Without it, the nightly fix would hide that messages are getting lost.
+
+**No alert if the message is already here.** If a saved message for this customer is still waiting for its next try, the plan is fixed but nothing was lost.
+
+**Each customer has their own next check time.** There is no list of finished nights to keep. If the app was off at 03:00, the customers are still due when it starts again. If it stops halfway, it goes on with the ones that are left.
+
+**An error is never read as "no subscription".** If Stripe is down or refuses the question, the plan stays as it is. That customer is tried again with the same waits as for Stripe's messages, and the others are still checked. After the last try I don't give up for good: the next night is a fresh start.
+
+**The same worker does both jobs.** Messages from Stripe always go first, so a customer who has just paid doesn't wait for the check to get through everyone. It also means that both jobs are under the same database lock, so an old answer from Stripe can't replace a newer one.
+
+I also looked at asking Stripe for the messages it couldn't deliver. That leaves out the ones I received and then gave up on, and Stripe only keeps them for 30 days.
+
 ## Usage alerts
 
 A customer should hear about their limit before a request is refused. So they get an email at 80% and at 100% of their calls, and the same for their tokens.
@@ -257,7 +280,9 @@ I also leave out user logins, a dashboard and a page to update a failed card.
 - Requests from one tenant wait for each other, and each one that waits holds one of the app's ten database connections. A very large burst from one tenant can therefore slow down the others.
 - If Stripe answers with an error of its own while it makes a Checkout page, it repeats that answer for the same idempotency key, for at least 24 hours. That customer would then get a `503` for that long. I accept that, because a new key could mean two pages.
 - The saved Stripe customer belongs to one Stripe account. After a switch to a key from another account, the database has to be reset.
-- An event that was given up stays in the table as failed, and nobody tries it again by itself. The README shows how to start it again by hand.
+- An event that was given up stays in the table as failed, and nobody tries it again by itself. The nightly check corrects the plan anyway. The README shows how to start the event again by hand.
+- If a subscription changes in the same seconds in which its customer is checked, the check can be faster than the message. Then it logs an alert although nothing was lost.
+- The nightly check asks Stripe once for each customer, one after the other. That is fine for thousands of customers, but a much larger service would read Stripe's whole list instead.
 - While a worker waits for Stripe or for the mail server, it holds one of the app's ten database connections.
 - Every tenant has one email address, and there is no way to change it or to switch the alerts off.
 - A customer who moves to Pro just before an alert is sent can still get the one for Free.

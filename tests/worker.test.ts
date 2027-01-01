@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Outcome } from "../src/logic/stripe-events.js";
-import { reportAlert, reportStripeEvent } from "../src/worker-log.js";
+import { reportAlert, reportStripeEvent, reportStripeWork } from "../src/worker-log.js";
 import { Worker } from "../src/worker.js";
 
 const NEVER = 1_000_000;
@@ -149,6 +149,71 @@ describe("reportAlert", () => {
     expect(alarm.mock.calls.flat()).toEqual([
       "ALERT: Usage alert alert-1 (80% of calls) for Northwind Books has failed 5 times. I will keep trying. Last error: connection refused",
       "ALERT: Usage alert alert-1 (80% of calls) for Northwind Books has failed 77 times, so I gave up. Last error: connection refused",
+    ]);
+  });
+});
+
+describe("reportStripeWork", () => {
+  const customer = { tenantId: "tenant-1", name: "Northwind Books", stripeId: "cus_1" };
+  const period = { startsAt: new Date("2027-01-01T10:00:00Z"), endsAt: new Date("2027-02-01T10:00:00Z") };
+  const pro = { id: "sub_1", status: "active", period } as const;
+
+  it("raises an alert when a plan was wrong, and says how", () => {
+    reportStripeWork({
+      result: "fixed",
+      customer,
+      change: { before: undefined, after: pro },
+      messageWaiting: false,
+    });
+    reportStripeWork({
+      result: "fixed",
+      customer,
+      change: { before: { ...pro, status: "past_due" }, after: undefined },
+      messageWaiting: false,
+    });
+
+    expect(log).not.toHaveBeenCalled();
+    expect(alarm.mock.calls.flat()).toEqual([
+      "ALERT: Stripe check for Northwind Books: I had Free, but Stripe says Pro (active, 2027-01-01 to 2027-02-01). I corrected it. A message from Stripe seems to be lost.",
+      "ALERT: Stripe check for Northwind Books: I had Pro (past_due, 2027-01-01 to 2027-02-01), but Stripe says Free. I corrected it. A message from Stripe seems to be lost.",
+    ]);
+  });
+
+  it("raises no alert when nothing was wrong, or when the message is only waiting", () => {
+    reportStripeWork({ result: "same", customer });
+    reportStripeWork({
+      result: "fixed",
+      customer,
+      change: { before: undefined, after: pro },
+      messageWaiting: true,
+    });
+
+    expect(alarm).not.toHaveBeenCalled();
+    expect(log.mock.calls.flat()).toEqual([
+      "Stripe check for Northwind Books: nothing to correct",
+      "Stripe check for Northwind Books: I had Free, but Stripe says Pro (active, 2027-01-01 to 2027-02-01). I corrected it. The message about it is still waiting for its next try.",
+    ]);
+  });
+
+  it("says when a check has failed, and when it will be tried again", () => {
+    const failure = { customer, error: "connection refused" };
+
+    reportStripeWork({ result: "retry", tries: 1, alert: false, nextTryAt: new Date(0), ...failure });
+    reportStripeWork({ result: "failed", tries: 77, alert: true, ...failure });
+
+    expect(log.mock.calls.flat()).toEqual([
+      "Stripe check for Northwind Books failed. Next try: 1970-01-01T00:00:00.000Z. Error: connection refused",
+    ]);
+    expect(alarm.mock.calls.flat()).toEqual([
+      "ALERT: Stripe check for Northwind Books has failed 77 times, so I gave up until the next night. Last error: connection refused",
+    ]);
+  });
+
+  it("still reports the messages from Stripe", () => {
+    reportStripeWork(done);
+
+    expect(log.mock.calls.flat()).toEqual([
+      "Stripe message evt_1 for customer cus_1 is done: customer.subscription.updated",
     ]);
   });
 });

@@ -631,3 +631,87 @@ $ docker compose run --rm --build test
 ```
 
 `tests/usage-alerts.test.ts` checks just under, exactly at and over both percentages, 20 requests at once, a retry, a new month, an upgrade, a mail server that is down and two copies of the app. `tests/smtp-mailer.test.ts` sends real SMTP to a small stand-in server. `tests/transaction.test.ts` checks that a dropped database connection no longer stops the app.
+
+## Stretch goal: the nightly check with Stripe
+
+This is not one of the boxes in the Definition of Done.
+
+### A payment that my app never heard about (piece 12)
+
+This ran in Docker, against Stripe's test mode. Blue Kettle Studio has paid for Pro there, but this database is new and never got a message about it. At first the app had no connection to Stripe. The plan stayed as it was, and the customer could still make a call:
+
+```
+Stripe check for Blue Kettle Studio failed. Next try: 2027-01-01T07:13:53.734Z. Error: An error occurred with our connection to Stripe. Request was retried 1 times.
+
+POST /generate: 200
+free, active, calls used: 1 of 1000
+```
+
+Then I started the app again with a connection. To avoid waiting for the night, the checks were due right away:
+
+```
+ALERT: Stripe check for Blue Kettle Studio: I had Free, but Stripe says Pro (active, 2026-12-30 to 2027-01-30). I corrected it. A message from Stripe seems to be lost.
+Stripe check for Northwind Books: nothing to correct
+
+pro, active, calls used: 0 of 10000
+earlier: free, 1 call
+```
+
+### A second check changes nothing (piece 12)
+
+The customer made one call on Pro, and then I made the check due again. The usage is still 1 and not 0:
+
+```
+Stripe check for Blue Kettle Studio: nothing to correct
+
+pro, active, calls used: 1 of 10000
+```
+
+### A missed upgrade and a missed cancellation (piece 12)
+
+I gave Northwind Books a subscription directly at Stripe, and cancelled it again after the first check. No message reached the app either time, and the table with Stripe's messages stayed empty:
+
+```
+ALERT: Stripe check for Northwind Books: I had Free, but Stripe says Pro (active, 2027-01-01 to 2027-02-01). I corrected it. A message from Stripe seems to be lost.
+ALERT: Stripe check for Northwind Books: I had Pro (active, 2027-01-01 to 2027-02-01), but Stripe says Free. I corrected it. A message from Stripe seems to be lost.
+
+        name        |  next_stripe_check_at  | stripe_check_failures
+--------------------+------------------------+-----------------------
+ Blue Kettle Studio | 2027-01-02 03:00:00+00 |                     0
+ Northwind Books    | 2027-01-02 03:00:00+00 |                     0
+```
+
+### The tests that prove it (piece 12)
+
+```
+$ docker compose run --rm --build test
+ ✓ tests/stripe-checks.test.ts (32 tests)
+ ✓ tests/stripe-events.test.ts (29 tests)
+ ✓ tests/generate.test.ts (40 tests)
+ ✓ tests/usage-report.test.ts (17 tests)
+ ✓ tests/schema.test.ts (26 tests)
+ ✓ tests/usage-alerts.test.ts (35 tests)
+ ✓ tests/limits.test.ts (26 tests)
+ ✓ tests/worker.test.ts (12 tests)
+ ✓ tests/usage.test.ts (15 tests)
+ ✓ tests/checkout.test.ts (20 tests)
+ ✓ tests/stripe-payments.test.ts (30 tests)
+ ✓ tests/webhooks.test.ts (19 tests)
+ ✓ tests/api-keys.test.ts (10 tests)
+ ✓ tests/cost.test.ts (20 tests)
+ ✓ tests/get-usage.test.ts (7 tests)
+ ✓ tests/migrate.test.ts (6 tests)
+ ✓ tests/config.test.ts (22 tests)
+ ✓ tests/smtp-mailer.test.ts (6 tests)
+ ✓ tests/errors.test.ts (5 tests)
+ ✓ tests/demo-data.test.ts (7 tests)
+ ✓ tests/alert-email.test.ts (5 tests)
+ ✓ tests/upgrade.test.ts (1 test)
+ ✓ tests/transaction.test.ts (1 test)
+ ✓ tests/health.test.ts (4 tests)
+
+ Test Files  24 passed (24)
+      Tests  395 passed (395)
+```
+
+`tests/stripe-checks.test.ts` checks a missed payment, cancellation, failed payment and renewal, an app that was off for several nights, Stripe being down, a crash at the very end, a message that is only late, and two copies of the app.

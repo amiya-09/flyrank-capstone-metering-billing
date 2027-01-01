@@ -3,14 +3,15 @@ import { loadConfig } from "./config.js";
 import { migrate } from "./data/migrate.js";
 import { createPool } from "./data/pool.js";
 import { PostgresAlerts } from "./data/postgres-alerts.js";
+import { PostgresStripeChecks } from "./data/postgres-stripe-checks.js";
 import { PostgresStripeEvents } from "./data/postgres-stripe-events.js";
 import { SmtpMailer } from "./data/smtp-mailer.js";
 import { StripePayments } from "./data/stripe-payments.js";
 import { StripeWebhooks } from "./data/stripe-webhooks.js";
 import type { Webhooks } from "./http/routes/webhooks.js";
-import { processNextEvent } from "./logic/stripe-events.js";
+import { doNextStripeWork } from "./logic/stripe-checks.js";
 import { processNextAlert } from "./logic/usage-alerts.js";
-import { reportAlert, reportStripeEvent } from "./worker-log.js";
+import { reportAlert, reportStripeWork } from "./worker-log.js";
 import { Worker } from "./worker.js";
 
 /** How often a worker looks for something to do. A new message from Stripe wakes it at once. */
@@ -32,23 +33,26 @@ if (!payments) {
   console.log("STRIPE_SECRET_KEY is not set, so nobody can upgrade to Pro. See .env.example.");
 }
 
-// The worker needs both: the secret to trust a message, and the key to ask Stripe about it.
 const workers: { stop(): Promise<void> }[] = [];
 let webhooks: Webhooks | undefined;
-if (payments && stripeWebhookSecret !== undefined) {
+if (payments) {
   const events = new PostgresStripeEvents(pool);
+  const checks = new PostgresStripeChecks(pool);
   const worker = new Worker({
-    lookingFor: "messages from Stripe",
-    handleNext: () => processNextEvent(events, payments, new Date()),
-    report: reportStripeEvent,
+    lookingFor: "messages from Stripe and nightly checks",
+    handleNext: () => doNextStripeWork(events, checks, payments, new Date()),
+    report: reportStripeWork,
     breakMs: WORKER_BREAK_MS,
   });
   workers.push(worker);
-  webhooks = { reader: new StripeWebhooks(stripeWebhookSecret), wakeWorker: () => worker.wake() };
-} else if (payments) {
-  console.log(
-    "STRIPE_WEBHOOK_SECRET is not set, so a customer who pays stays on Free. See .env.example.",
-  );
+  // Without the secret I can't trust a message. The nightly check still works, because it asks Stripe.
+  if (stripeWebhookSecret !== undefined) {
+    webhooks = { reader: new StripeWebhooks(stripeWebhookSecret), wakeWorker: () => worker.wake() };
+  } else {
+    console.log(
+      "STRIPE_WEBHOOK_SECRET is not set, so a customer who pays stays on Free until the nightly check. See .env.example.",
+    );
+  }
 }
 
 if (smtpUrl !== undefined) {
