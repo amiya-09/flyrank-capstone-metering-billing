@@ -72,3 +72,9 @@ I built this one before piece 10, because I wanted the stretch goals done before
 - **What the design got wrong:** my rule said that a plan changes only after a verified webhook. That can't be true if a lost webhook should be repaired. The rule now says that Stripe itself has to confirm the change.
 - **Where it was wrong:** one of the 39 breaks went unnoticed at first, when a subscription has a new start date and the same end date. It needed a test of its own.
 - **What changed in older code:** copying the plan from Stripe now says what it changed, and writes nothing if everything was the same. The worker for Stripe's messages also does the nightly check, and it now runs without a webhook secret too.
+
+## Piece 10: final checks, README and demo
+
+- **Where AI helped:** it laid out three ways to get a customer to the limit in the demo. I agreed with its recommendation to add one who starts at 998 of 1,000 calls, because then you can see call 1,000 allowed and call 1,001 refused. It wrote the tests first, then the code, broke five parts on purpose to see that a test fails each time, and ran the brief's five checks on a fresh copy of the repo.
+- **Where it was wrong:** the first version recorded the 998 calls in 998 separate transactions. It was correct, but each test that used it took over 2 seconds. Now it is one transaction.
+- **What the old docs got wrong:** the README showed the limit with one huge request, and it never said how to get the code.

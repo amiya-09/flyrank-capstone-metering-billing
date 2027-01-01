@@ -31,8 +31,9 @@ async function subscriptions() {
   return rows;
 }
 
-const TWO_FREE_CUSTOMERS = [
+const THREE_FREE_CUSTOMERS = [
   { name: "Blue Kettle Studio", plan_id: "free", status: "active" },
+  { name: "Copper Lane Bakery", plan_id: "free", status: "active" },
   { name: "Northwind Books", plan_id: "free", status: "active" },
 ];
 
@@ -47,15 +48,16 @@ describe("addDemoData", () => {
     ]);
   });
 
-  it("adds two Free customers, each with a key that works", async () => {
+  it("adds three Free customers, each with a key that works", async () => {
     const customers = await addDemoData(pool);
 
     expect(customers.map((customer) => customer.name)).toEqual([
       "Northwind Books",
       "Blue Kettle Studio",
+      "Copper Lane Bakery",
     ]);
-    expect(await subscriptions()).toEqual(TWO_FREE_CUSTOMERS);
-    expect(customers[0]!.apiKey).not.toBe(customers[1]!.apiKey);
+    expect(await subscriptions()).toEqual(THREE_FREE_CUSTOMERS);
+    expect(new Set(customers.map((customer) => customer.apiKey)).size).toBe(3);
     for (const { apiKey } of customers) {
       expect(await statusWith(apiKey)).toBe(404);
     }
@@ -70,6 +72,7 @@ describe("addDemoData", () => {
     const { rows } = await pool.query("SELECT email FROM tenants ORDER BY email");
     expect(rows).toEqual([
       { email: "billing@blue-kettle-studio.example" },
+      { email: "billing@copper-lane-bakery.example" },
       { email: "billing@northwind-books.example" },
     ]);
   });
@@ -85,7 +88,7 @@ describe("addDemoData", () => {
     const before = await addDemoData(pool);
     const after = await addDemoData(pool);
 
-    expect(await subscriptions()).toEqual(TWO_FREE_CUSTOMERS);
+    expect(await subscriptions()).toEqual(THREE_FREE_CUSTOMERS);
     for (const { apiKey } of before) {
       expect(await statusWith(apiKey)).toBe(401);
     }
@@ -106,6 +109,7 @@ describe("addDemoData", () => {
 
     expect(await subscriptions()).toEqual([
       { name: "Blue Kettle Studio", plan_id: "free", status: "active" },
+      { name: "Copper Lane Bakery", plan_id: "free", status: "active" },
       { name: "Northwind Books", plan_id: "pro", status: "active" },
     ]);
   });
@@ -116,6 +120,6 @@ describe("addDemoData", () => {
     const { rows } = await pool.query(
       `SELECT count(*)::int AS keys FROM api_keys WHERE revoked_at IS NULL GROUP BY tenant_id`,
     );
-    expect(rows).toEqual([{ keys: 1 }, { keys: 1 }]);
+    expect(rows).toEqual([{ keys: 1 }, { keys: 1 }, { keys: 1 }]);
   });
 });

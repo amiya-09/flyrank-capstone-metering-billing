@@ -420,7 +420,36 @@ $ docker compose run --rm --build test
 
 - [x] The database includes tenants, plans, subscriptions and usage events, and customer data is isolated per tenant.
 - [x] Tests cover duplicate usage, quota boundaries (at, just under, over), cost calculations, invalid webhooks and duplicate webhooks.
-- [ ] README, architecture diagram and setup instructions, and the submission files are present.
+- [x] README, architecture diagram and setup instructions, and the submission files are present.
+
+### The submission files, on a fresh copy (piece 10)
+
+I cloned the repo into an empty folder, so nothing from my own copy could help. All five files are there, and the README starts with the architecture diagram:
+
+```
+$ ls README.md capstone.yaml EVIDENCE.md BUILDLOG.md .env.example
+.env.example  BUILDLOG.md  EVIDENCE.md  README.md  capstone.yaml
+```
+
+Then I ran the three commands from `capstone.yaml`. The run command started the app, and this is the end of the other two:
+
+```
+$ docker compose run --rm --build seed
+The demo customers are ready. Copy their API keys now, because they are shown only once.
+
+  Northwind Books     mk_...
+  Blue Kettle Studio  mk_...
+  Copper Lane Bakery  mk_...
+
+Copper Lane Bakery has used 998 of 1,000 calls on the Free plan.
+Any older keys of these customers have stopped working.
+
+$ docker compose run --rm --build test
+ Test Files  25 passed (25)
+      Tests  402 passed (402)
+```
+
+I also searched the whole git history for Stripe keys, webhook secrets and API keys. There are none, and `.env` was never committed.
 
 ### Where each kind of test is (piece 9)
 
@@ -464,6 +493,47 @@ The tests check this at three levels, and all of them are in the run above:
 - **Reading:** a customer sees only their own usage, now and in earlier periods (`tests/get-usage.test.ts`).
 - **Writing:** a `tenantId` in the body is ignored, and two customers can use the same idempotency key (`tests/generate.test.ts`).
 - **The database itself:** it refuses an event in another customer's period (`tests/schema.test.ts`).
+
+## The brief's five checks in one run (piece 10)
+
+These are the five acceptance probes from the brief, on the same fresh copy, with the demo customer who starts at 998 calls.
+
+**Probes 1 and 2, a retry and the exact limit.** Calls 999 and 1,000 are allowed, and the next one is not. The retry of call 1,000 still gets its first answer, with the same event ID:
+
+```
+order-1  HTTP/1.1 200 OK                                        "eventId":"fd17bfe1-11bd-485f-babb-5e8b5dfbbc03"
+order-2  HTTP/1.1 200 OK                                        "eventId":"d77ea028-caab-4b85-ab4e-919e5e1a3a4b"
+order-3  HTTP/1.1 429 Too Many Requests
+         {"error":{"code":"quota_exceeded","message":"You have used 1,000 of 1,000 API calls on the Free plan. Your limit resets on 1 February 2027 at 00:00 UTC. Upgrading to Pro gives you 10,000."}}
+order-2  HTTP/1.1 200 OK   Idempotent-Replayed: true            "eventId":"d77ea028-caab-4b85-ab4e-919e5e1a3a4b"
+
+ idempotency_key | count 
+-----------------+-------
+ order-1         |     1
+ order-2         |     1
+```
+
+**Probe 3, the upgrade.** Here I made the subscription through Stripe's API and passed its message on by hand, because this machine can't open the payment page. The customer moves to Pro, and the refused `order-3` now works with the same key:
+
+```
+"plan":"pro" ... "apiCalls":{"used":0,"limit":10000,"remaining":10000}
+order-3  HTTP/1.1 200 OK
+```
+
+**Probe 4, a fake and a repeated message.** The fake one changes nothing. The real one, sent a second time, leaves the usage at 1:
+
+```
+(fake)      {"error":{"code":"invalid_signature","message":"The signature is missing, wrong or too old, so this message was not accepted."}} [400]
+(real)      {"result":"saved"} [200]
+(repeated)  {"result":"duplicate"} [200]
+            "apiCalls":{"used":1,"limit":10000,"remaining":9999}
+```
+
+**Probe 5, the prices.** All 20 tests in `tests/cost.test.ts` pass, and `GET /usage` matches what I get by hand. On Free that is 998 × 1,250 + 2 × 12,000 = 1,271,500, and on Pro 1 × 12,000:
+
+```
+"plan":"pro" ... "costMicros":12000,"earlierPeriods":[{"plan":"free", ... "apiCalls":{"used":1000},"tokens":{"used":67480},"costMicros":1271500}]
+```
 
 ## Groundwork
 
