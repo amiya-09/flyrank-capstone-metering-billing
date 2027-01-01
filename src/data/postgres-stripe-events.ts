@@ -5,13 +5,9 @@ import type {
   StripeEventJob,
   StripeEventQueue,
 } from "../logic/stripe-events.js";
-import type { RunningSubscription, TenantPlan } from "../logic/subscription-sync.js";
-import { lockTenant, PostgresPeriods } from "./postgres-periods.js";
+import { lockStripeWork, lockTenantPlan } from "./postgres-tenant-plan.js";
 import { runQuery } from "./query.js";
 import { inTransaction } from "./transaction.js";
-
-// Any fixed number works, as long as nothing else in this database locks the same one.
-const WORKER_LOCK = 72_002;
 
 export class PostgresStripeEvents implements StripeEventInbox, StripeEventQueue {
   constructor(private readonly pool: Pool) {}
@@ -29,12 +25,7 @@ export class PostgresStripeEvents implements StripeEventInbox, StripeEventQueue 
   withNextEvent<Result>(now: Date, work: (job: StripeEventJob) => Promise<Result>) {
     return inTransaction(this.pool, async (client) => {
       // If another copy of the app is working on a message, it will also take the next one.
-      const [lock] = await runQuery<{ mine: boolean }>(
-        client,
-        "SELECT pg_try_advisory_xact_lock($1) AS mine",
-        [WORKER_LOCK],
-      );
-      if (!lock!.mine) {
+      if (!(await lockStripeWork(client))) {
         return undefined;
       }
 
@@ -54,10 +45,7 @@ export class PostgresStripeEvents implements StripeEventInbox, StripeEventQueue 
         event,
         failures,
         findTenantId: () => findTenantId(client, event.customerId),
-        async lockTenant(tenantId) {
-          await lockTenant(client, tenantId);
-          return new PostgresTenantPlan(client, tenantId);
-        },
+        lockTenant: (tenantId) => lockTenantPlan(client, tenantId),
       });
       await runQuery(
         client,
@@ -92,32 +80,4 @@ async function findTenantId(client: PoolClient, customerId: string): Promise<str
     [customerId],
   );
   return rows[0]?.id;
-}
-
-class PostgresTenantPlan extends PostgresPeriods implements TenantPlan {
-  async findSubscriptionId() {
-    const rows = await runQuery<{ id: string | null }>(
-      this.client,
-      "SELECT stripe_subscription_id AS id FROM subscriptions WHERE tenant_id = $1",
-      [this.tenantId],
-    );
-    return rows[0]!.id ?? undefined;
-  }
-
-  async saveSubscription(subscription: RunningSubscription | undefined) {
-    await runQuery(
-      this.client,
-      `UPDATE subscriptions SET plan_id = $2, status = $3, stripe_subscription_id = $4,
-         current_period_start = $5, current_period_end = $6, updated_at = now()
-       WHERE tenant_id = $1`,
-      [
-        this.tenantId,
-        subscription ? "pro" : "free",
-        subscription?.status ?? "active",
-        subscription?.id ?? null,
-        subscription?.period.startsAt ?? null,
-        subscription?.period.endsAt ?? null,
-      ],
-    );
-  }
 }
