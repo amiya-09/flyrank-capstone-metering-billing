@@ -1,7 +1,21 @@
 import type { Pool, PoolClient } from "pg";
 import { generateApiKey, hashApiKey } from "../logic/api-keys.js";
 import { PLANS } from "../logic/plans.js";
+import { PRICES } from "../logic/prices.js";
+import { reportUsage, type UsageReport } from "../logic/usage-report.js";
+import { recordUsage, type UsageStore } from "../logic/usage.js";
+import { PostgresUsage } from "./postgres-usage.js";
 import { inTransaction } from "./transaction.js";
+
+/** This one is almost at the Free limit, so the limit can be shown without sending 1,000 calls. */
+const ALMOST_AT_LIMIT = {
+  id: "00000000-0000-4000-8000-000000000003",
+  name: "Copper Lane Bakery",
+  email: "billing@copper-lane-bakery.example",
+};
+const CALLS_ALMOST_AT_LIMIT = 998;
+/** 60 tokens that cost 1,250 micro-dollars with the call, so the total is easy to check by hand. */
+const SMALL_REQUEST = { inputTokens: 20, cachedInputTokens: 20, outputTokens: 15, reasoningTokens: 5 };
 
 // The IDs are fixed, so a second run finds the same customers and doesn't add them again.
 const CUSTOMERS = [
@@ -11,6 +25,7 @@ const CUSTOMERS = [
     name: "Blue Kettle Studio",
     email: "billing@blue-kettle-studio.example",
   },
+  ALMOST_AT_LIMIT,
 ];
 
 export interface DemoCustomer {
@@ -19,7 +34,7 @@ export interface DemoCustomer {
   apiKey: string;
 }
 
-/** Adds the plans and two Free customers. Running it again only replaces their API keys. */
+/** Adds the plans and three Free customers. Running it again only replaces their API keys. */
 export function addDemoData(pool: Pool): Promise<DemoCustomer[]> {
   return inTransaction(pool, async (client) => {
     // Saving the plans also locks them, so a second run at the same moment waits here.
@@ -32,6 +47,31 @@ export function addDemoData(pool: Pool): Promise<DemoCustomer[]> {
     }
     return customers;
   });
+}
+
+/**
+ * Brings one demo customer to 998 calls in the current period. The calls are recorded in the same
+ * way as real ones, so their tokens, cost and alert are right too. It never goes past 998, and a
+ * customer who has upgraded is left alone.
+ */
+export async function fillAlmostToLimit(pool: Pool, now: Date): Promise<UsageReport> {
+  const store = new PostgresUsage(pool);
+  const tenantId = ALMOST_AT_LIMIT.id;
+
+  // All in one transaction, because 998 separate ones are slow. A second run waits for the lock.
+  await store.withLockedTenant(tenantId, async (usage) => {
+    const alreadyLocked: UsageStore = { withLockedTenant: (_tenantId, work) => work(usage) };
+    const { plan, period, apiCalls } = await reportUsage(alreadyLocked, tenantId, now);
+    if (plan !== "free") {
+      return;
+    }
+    for (let call = apiCalls.used + 1; call <= CALLS_ALMOST_AT_LIMIT; call++) {
+      const idempotencyKey = `demo-${period.startsAt.toISOString()}-${call}`;
+      const request = { tenantId, idempotencyKey, tokens: SMALL_REQUEST };
+      await recordUsage(alreadyLocked, request, now, PRICES);
+    }
+  });
+  return reportUsage(store, tenantId, now);
 }
 
 async function savePlans(client: PoolClient): Promise<void> {
