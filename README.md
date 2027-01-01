@@ -2,17 +2,59 @@
 
 A backend service for a company that sells software by subscription. For each customer it answers three questions: how much have they used, what does it cost, and have they reached their limit?
 
-**Where it stands:** I am building this in small pieces. The app, the demo customers, the API keys, the metering, the limits, the pricing, the monthly totals, the Stripe payment page, the webhook that moves a paying customer to Pro, the emails near a limit and the nightly check with Stripe work. The final checks come next. The full plan is in [docs/DESIGN.md](docs/DESIGN.md).
+It counts each request once, even when it is sent twice. It stops a customer exactly at their limit and says why. It works out the cost in whole numbers, and it learns from Stripe who has paid. Stripe runs in test mode and the AI is simulated, so no real money moves.
+
+- [docs/DESIGN.md](docs/DESIGN.md) has the reasons behind it.
+- [EVIDENCE.md](EVIDENCE.md) has the proof that it works.
+- [docs/DEMO.md](docs/DEMO.md) shows the main parts in 6 minutes.
+
+## Architecture
+
+```
+ Customer's program                  Customer's browser
+         |                                    |
+         | API key                            | pays on Stripe's page
+         v                                    v
++----------------------+   signed   +----------------------+
+| HTTP     src/http    |   webhook  |        Stripe        |
+| routes, API key,     |<-----------|     (test mode)      |
+| input, status codes  |            +----------------------+
++----------------------+                       ^
+         |                                     |
+         v                                     |
++----------------------+   +----------------+  |
+| Logic    src/logic   |   | Workers        |  |
+| limits, periods,     |<--| src/worker.ts  |  |
+| cost, plan changes   |   | no request     |  |
++----------------------+   | waits for them |  |
+         |                 +----------------+  |
+         v                                     |
++----------------------+                       |
+| Data     src/data    |-----------------------+
+| SQL, Stripe, email   |----> PostgreSQL
+|                      |----> Mail server
++----------------------+
+```
+
+There are three paths through it:
+
+- **Recording usage:** `POST /generate` locks the customer, looks for the idempotency key, checks the payment and the limit, and saves one usage event with its prices. All of that is one database transaction.
+- **Reading usage:** `GET /usage` adds up the saved events. There is no separate counter that could be wrong.
+- **Changing the plan:** Stripe's webhook only says that something has changed. A worker then asks Stripe what the customer has now, and copies that. The same code runs once a night, in case a message got lost.
+
+The logic knows nothing about Express, SQL or Stripe, so each of them can be swapped without touching the rules.
 
 ## Run it
 
-You need Docker, and nothing else.
+You need Git and Docker, and nothing else.
 
 ```
+git clone https://github.com/amiya-09/flyrank-capstone-metering-billing.git
+cd flyrank-capstone-metering-billing
 docker compose up --build
 ```
 
-This starts PostgreSQL and a test inbox for emails, waits until the database is ready, and then starts the app on http://localhost:3000. To check it, open a second terminal:
+This starts PostgreSQL and a test inbox for emails, waits until the database is ready, and then starts the app on http://localhost:3000. To check it, open a second terminal in the same folder:
 
 ```
 curl http://localhost:3000/health
@@ -26,7 +68,7 @@ The app creates its own tables when it starts. To add the demo data, run this in
 docker compose run --rm --build seed
 ```
 
-It adds two customers on the Free plan and prints an API key for each. Copy the keys, because they are shown only once. If you lose them, run the command again: you get new keys, and the old ones stop working.
+It adds three customers on the Free plan and prints an API key for each. One of them, Copper Lane Bakery, has already used 998 of 1,000 calls, so the limit is easy to see. Copy the keys, because they are shown only once. If you lose them, run the command again: you get new keys, and the old ones stop working.
 
 Every address needs a key, except `/health`, the page after a payment and the webhook for Stripe. A missing or wrong one gets a `401`.
 
@@ -52,11 +94,13 @@ To stop, press Ctrl+C. To also delete the database, run `docker compose down -v`
 
 ## Reach the limit
 
-Free allows 1,000 calls and 100,000 tokens a month. The quickest way to see a limit is with tokens. Send the request above with a new key and `"inputTokens":90000`, and then once more with another new key. The second one gets a `429`:
+Free allows 1,000 calls and 100,000 tokens a month. Send the request above with the API key of Copper Lane Bakery, and use a new idempotency key each time. Calls 999 and 1,000 get a `200`. The next one gets a `429`:
 
 ```
-{"error":{"code":"quota_exceeded","message":"This request needs 92,800 AI tokens, and you have used 96,600 of 100,000 on the Free plan. ..."}}
+{"error":{"code":"quota_exceeded","message":"You have used 1,000 of 1,000 API calls on the Free plan. Your limit resets on 1 February 2027 at 00:00 UTC. Upgrading to Pro gives you 10,000."}}
 ```
+
+The token limit works in the same way. A request is allowed if all of its tokens still fit, and refused if they don't.
 
 A refused request saves nothing, so its key can be used again later. The `Retry-After` header says how many seconds are left until the limit resets.
 
@@ -64,17 +108,7 @@ A `402` means something else: the last payment for Pro failed. Stripe tells the 
 
 ## Get warned before the limit
 
-A customer gets an email when they have used 80% of their calls or tokens, and another one at 100%. After the steps above, open the test inbox at http://localhost:8025. Within about 5 seconds there is an email that says "You have used at least 80% of your AI tokens".
-
-To get the one for 100%, send a request that uses up exactly what is left. After the steps above that is 3,400 tokens:
-
-```
-curl -i -X POST http://localhost:3000/generate \
-  -H "Authorization: Bearer <api key>" \
-  -H "Idempotency-Key: last-one" \
-  -H "Content-Type: application/json" \
-  -d '{"inputTokens":3400,"cachedInputTokens":0,"outputTokens":0,"reasoningTokens":0}'
-```
+A customer gets an email when they have used 80% of their calls or tokens, and another one at 100%. After the steps above, open the test inbox at http://localhost:8025. Within about 5 seconds it has both emails for Copper Lane Bakery.
 
 Each email is sent once per usage period, however many requests follow. If one request jumps over 80% straight to 100%, only the second email is sent. A refused request sends none, because it already gets a `429`.
 
@@ -104,13 +138,13 @@ The prices are made up, and they live in `src/logic/prices.ts`. Each event is sa
 curl http://localhost:3000/usage -H "Authorization: Bearer <api key>"
 ```
 
-After three requests like the one above, each with its own key, a Free customer gets this:
+After three requests like the first one, each with its own key, a Free customer who started at 0 gets this:
 
 ```
 {
   "plan": "free",
   "status": "active",
-  "period": { "startsAt": "2026-12-01T00:00:00.000Z", "endsAt": "2027-01-01T00:00:00.000Z" },
+  "period": { "startsAt": "2027-01-01T00:00:00.000Z", "endsAt": "2027-02-01T00:00:00.000Z" },
   "apiCalls": { "used": 3, "limit": 1000, "remaining": 997 },
   "tokens": { "used": 11400, "limit": 100000, "remaining": 88600 },
   "costMicros": 36000,
@@ -206,32 +240,23 @@ docker compose run --rm --build test
 
 The tests use a real PostgreSQL, in a database of their own.
 
-## How it is built
-
-```
-HTTP       src/http     routes, API key check, input checks, status codes
-  |
-Logic      src/logic    the rules. Knows nothing about Express or SQL
-  |
-Data       src/data     PostgreSQL and Stripe
-
-Workers    src/worker.ts   run the same logic outside of a request: one for the messages from Stripe
-                           and the nightly check, one for the usage alerts
-```
+## Where things are
 
 Only `src/data/stripe-payments.ts` talks to Stripe, and `src/data/stripe-webhooks.ts` checks its signatures. Only `src/data/smtp-mailer.ts` sends email. The tests use stand-ins, so they need no Stripe key and no mail server.
 
-`src/app.ts` connects the three layers, and `src/server.ts` starts the app and the workers.
+The diagram at the top shows the layers. `src/app.ts` connects them, and `src/server.ts` starts the app and the workers.
 
 The tables are in `migrations`, as numbered SQL files. At startup the app runs the files that the database hasn't seen yet. To change a table later, I add a new file and never edit an old one.
 
 ## Known limits
 
+- The caller sends the token counts, because the AI is simulated. A real service would measure them itself.
+- There are no charges above the limit and no invoices. At the limit, requests stop.
 - `GET /usage` shows the last 12 earlier periods. Older ones stay in the database, but no address shows them.
 - A price change needs a new version of the app, because the prices are in the code.
 - Messages that Stripe sends while the Stripe CLI is not running don't reach the app. The plan is then only corrected in the next nightly check.
 - The saved Stripe customer belongs to one Stripe account. If you switch to a key from another account, run `docker compose down -v` first.
-- There is no way to sign up. The only customers are the two from the demo data, and their email addresses are made up.
+- There is no way to sign up. The only customers are the three from the demo data, and their email addresses are made up.
 - A customer can't switch the usage alerts off or change the 80%.
 - In rare cases the same alert arrives twice, for example when the app is stopped just after sending it. I chose that over losing one.
 - The test inbox is empty again after a restart.
